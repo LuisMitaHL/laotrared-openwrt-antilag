@@ -197,6 +197,8 @@ typedef struct {
     /* Feature: interface up/down recovery (if_up_check_interval_us) */
     struct uloop_timeout if_up_timer;
     int                  link_up;        /* 1 = WAN interface is currently up */
+    int                  stall_fresh;    /* 1 = a ping reply was seen since the
+                                          * current stall began */
 
     /* Status file – written every rate-monitor tick for LuCI display.
      * Per instance so multiple daemons (multi-WAN) don't collide. */
@@ -1058,6 +1060,7 @@ static void process_owd(autorate_t *ar,
 
     r->last_response_us            = t_now_us;
     ar->global_last_response_us    = t_now_us;
+    ar->stall_fresh                = 1;
 
     adjust_shaper_rate(ar, DIR_DL, t_now_us);
     adjust_shaper_rate(ar, DIR_UL, t_now_us);
@@ -1457,6 +1460,16 @@ static void health_timer_cb(struct uloop_timeout *t)
     int            win = c->reflector_misbehaving_detection_window;
     int            replaced = 0;
 
+    /*
+     * No carrier means every reflector is unreachable: counting that as
+     * misbehaviour would burn through the spare reflector list during a
+     * plain cable unplug (they would all be "replaced" and the pinger left
+     * with none).  if_up_timer_cb resumes this check once the carrier
+     * returns.
+     */
+    if (!ar->link_up)
+        goto rearm;
+
     if (win <= 0 || win > MAX_OFFENCE_WINDOW)
         win = MAX_OFFENCE_WINDOW;
 
@@ -1554,6 +1567,7 @@ static void health_timer_cb(struct uloop_timeout *t)
     if (replaced)
         refresh_reflector_addrs(ar);
 
+rearm:
     uloop_timeout_set(t, (int)(c->reflector_health_check_interval_us / 1000));
 }
 
@@ -1565,9 +1579,27 @@ static void rate_timer_cb(struct uloop_timeout *t)
     autorate_t    *ar = container_of(t, autorate_t, rate_timer);
     cake_config_t *c  = &ar->cfg;
 
-    int64_t elapsed = rate_monitor_update(&ar->rm,
-                                          &ar->achieved_rate_kbps[DIR_DL],
-                                          &ar->achieved_rate_kbps[DIR_UL]);
+    int64_t elapsed = 0;
+
+    /*
+     * While the uplink has no carrier there is no traffic to sample and no
+     * reply worth counting: freeze the rate samples and skip stall
+     * evaluation entirely.  Without this the last "link still there" reply
+     * timestamp stays fresh enough to flip the state between STALL and
+     * RUNNING on alternate ticks, logging a stall/recovery storm for as
+     * long as the cable is unplugged.
+     */
+    if (!ar->link_up) {
+        ar->achieved_rate_updated[DIR_DL] = 1;
+        ar->achieved_rate_updated[DIR_UL] = 1;
+        write_status_file(ar);
+        uloop_timeout_set(t, (int)(c->monitor_achieved_rates_interval_us / 1000));
+        return;
+    }
+
+    elapsed = rate_monitor_update(&ar->rm,
+                                  &ar->achieved_rate_kbps[DIR_DL],
+                                  &ar->achieved_rate_kbps[DIR_UL]);
 
     ar->achieved_rate_updated[DIR_DL] = 1;
     ar->achieved_rate_updated[DIR_UL] = 1;
@@ -1603,7 +1635,8 @@ static void rate_timer_cb(struct uloop_timeout *t)
             ar->achieved_rate_kbps[DIR_DL] < c->connection_stall_thr_kbps &&
             ar->achieved_rate_kbps[DIR_UL] < c->connection_stall_thr_kbps) {
             if (ar->main_state != STATE_STALL) {
-                ar->main_state = STATE_STALL;
+                ar->main_state  = STATE_STALL;
+                ar->stall_fresh = 0;
                 if (ar->global_last_response_us == 0)
                     syslog(LOG_WARNING,
                            "no ping responses received since startup "
@@ -1614,9 +1647,16 @@ static void rate_timer_cb(struct uloop_timeout *t)
                 else
                     syslog(LOG_WARNING, "connection stall detected");
             }
-        } else if (ar->main_state == STATE_STALL &&
-                   ar->global_last_response_us > 0) {
-            ar->main_state = STATE_RUNNING;
+        } else if (ar->main_state == STATE_STALL && ar->stall_fresh) {
+            /*
+             * Recovery requires a reply that arrived *after* the stall was
+             * declared.  Checking global_last_response_us alone let a stale
+             * timestamp (from before the outage) end the stall on the very
+             * next tick, which is what produced the once-per-second
+             * "detected"/"recovered" log storm on a dead uplink.
+             */
+            ar->main_state  = STATE_RUNNING;
+            ar->stall_fresh = 0;
             syslog(LOG_INFO, "connection recovered from stall");
         }
     }
@@ -1655,16 +1695,61 @@ static void handle_signal(int sig)
 /*  Interface up/down recovery (if_up_check_interval_us)          */
 /* ────────────────────────────────────────────────────────────── */
 /*
- * if_up_timer_cb – polls for WAN interface presence every
+ * uplink_has_carrier – 0 when the uplink netdev has lost carrier.
+ *
+ * PPPoE/DHCP reconnects can make the interface disappear, but an ethernet
+ * port whose cable is pulled (or the VLAN on top of it) keeps its name and
+ * address while being unable to pass a single packet.  Presence alone is
+ * therefore not enough: read the sysfs carrier/operstate flags too.  Both
+ * are read in one open() per check, which keeps this cheap on slow CPUs.
+ */
+static int uplink_has_carrier(const char *ifname)
+{
+    char          path[96];
+    char          buf[16];
+    ssize_t       n;
+    int           fd;
+
+    snprintf(path, sizeof(path), "/sys/class/net/%s/carrier", ifname);
+    fd = open(path, O_RDONLY);
+    if (fd >= 0) {
+        n = read(fd, buf, sizeof(buf) - 1);
+        close(fd);
+        if (n > 0) {
+            buf[n] = '\0';
+            if (buf[0] == '0')
+                return 0;
+        }
+    }
+
+    snprintf(path, sizeof(path), "/sys/class/net/%s/operstate", ifname);
+    fd = open(path, O_RDONLY);
+    if (fd >= 0) {
+        n = read(fd, buf, sizeof(buf) - 1);
+        close(fd);
+        if (n > 0) {
+            buf[n] = '\0';
+            if (strncmp(buf, "down", 4) == 0)
+                return 0;
+        }
+    }
+
+    return 1;
+}
+
+/*
+ * if_up_timer_cb – polls the WAN interface state every
  * if_up_check_interval_us microseconds.
  *
- * On PPPoE/DHCP reconnects the WAN interface disappears and reappears.
- * While it is absent we pause pinging and rate adjustments so the daemon
- * does not burn through all spare reflectors or drive rates to their
- * minimums on a link that is simply renegotiating.
+ * "Down" means the interface is gone OR its carrier is gone.  On PPPoE/DHCP
+ * reconnects the WAN interface disappears and reappears; on a plain cable
+ * pull it stays put with no carrier.  While it is down we pause pinging,
+ * stall/reflector bookkeeping and rate adjustments so the daemon does not
+ * burn through all spare reflectors or drive rates to their minimums on a
+ * link that is simply renegotiating.
  *
- * When the interface comes back we re-run cake_setup() to recreate the
- * CAKE qdiscs and restart the pinger from scratch.
+ * When the interface is back with carrier we re-run cake_setup() to
+ * recreate the CAKE qdiscs and restart the pinger from scratch.
  */
 static void if_up_timer_cb(struct uloop_timeout *t)
 {
@@ -1673,12 +1758,16 @@ static void if_up_timer_cb(struct uloop_timeout *t)
 
     int iface_present = (if_nametoindex(c->ul_if) != 0);
 
+    if (iface_present && !uplink_has_carrier(c->ul_if))
+        iface_present = 0;
+
     if (!iface_present && ar->link_up) {
-        /* Interface just disappeared */
+        /* Interface just disappeared or lost carrier */
         ar->link_up = 0;
         syslog(LOG_WARNING,
-               "WAN interface '%s' disappeared – pausing rate control",
-               c->ul_if);
+               "WAN interface '%s' %s – pausing rate control",
+               c->ul_if,
+               if_nametoindex(c->ul_if) ? "lost carrier" : "disappeared");
 
         /* Stop pinger so we don't flood with unanswerable pings */
         stop_pinger(ar);
@@ -1710,6 +1799,8 @@ static void if_up_timer_cb(struct uloop_timeout *t)
             memset(ar->ul_delays,        0, (size_t)bdw * sizeof(*ar->ul_delays));
             memset(ar->dl_owd_deltas_us, 0, (size_t)bdw * sizeof(*ar->dl_owd_deltas_us));
             memset(ar->ul_owd_deltas_us, 0, (size_t)bdw * sizeof(*ar->ul_owd_deltas_us));
+            ar->main_state             = STATE_RUNNING;
+            ar->stall_fresh            = 0;
             ar->delays_idx             = 0;
             ar->delays_fill            = 0;
             ar->sum_dl_delays          = 0;
