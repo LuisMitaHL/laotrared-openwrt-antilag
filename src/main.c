@@ -69,7 +69,7 @@
 #define DIR_UL 1
 
 #ifndef ANTILAG_VERSION
-#define ANTILAG_VERSION "1.0.0-dev"
+#define ANTILAG_VERSION "1.0.0"
 #endif
 
 #define LOAD_IDLE 0
