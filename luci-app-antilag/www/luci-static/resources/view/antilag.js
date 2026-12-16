@@ -955,7 +955,7 @@ return view.extend({
          * DummyValue rows with an empty title render as full-width
          * separators inside the edit modal and never write to UCI.
          */
-        function category(tab, id, title) {
+        function category(tab, id, title, dynamicOnly) {
             var sep = s.taboption(tab, form.DummyValue, '_category_' + id, null);
             sep.modalonly = true;
             sep.cfgvalue = function() { return ''; };
@@ -970,6 +970,15 @@ return view.extend({
             };
             sep.write = function() {};
             sep.remove = function() {};
+            /*
+             * Dynamic-only category headings follow the same dependency as
+             * their options, so they disappear in static mode instead of
+             * leaving empty separators behind. Once every heading/option in
+             * a tab is hidden, LuCI's ui.tabs.updateTabs() treats that tab as
+             * empty and hides its navigation button.
+             */
+            if (dynamicOnly)
+                sep.depends('mode', 'dynamic');
             return sep;
         }
 
@@ -1004,8 +1013,8 @@ return view.extend({
         /* General: interface, baseline rates, bounds, control. */
         category('general', 'instance', _('Instance & Interface'));
         category('general', 'baseline', _('Baseline Rates'));
-        category('general', 'bounds', _('Rate Bounds & Idle Detection'));
-        category('general', 'control', _('Shaper Control & Measurement'));
+        category('general', 'bounds', _('Rate Bounds & Idle Detection'), true);
+        category('general', 'control', _('Shaper Control & Measurement'), true);
         orderTab('general', [
             '_category_instance', 'enabled', 'mode', 'ul_if', 'dl_if',
             '_category_baseline', 'base_dl_shaper_rate_kbps',
@@ -1034,13 +1043,13 @@ return view.extend({
 
         /* Advanced: probes, thresholds, factors, bufferbloat, timers,
          * diagnostics, then TCP/TC BPF options. */
-        category('advanced', 'probes', _('Measurement Probes'));
-        category('advanced', 'thresholds', _('Delay Thresholds & Adjustment'));
-        category('advanced', 'factors', _('Adaptive Rate Factors & EWMA'));
-        category('advanced', 'bufferbloat', _('Bufferbloat Detection & Sleep'));
-        category('advanced', 'timers', _('Stall Protection & Timers'));
-        category('advanced', 'logging', _('Diagnostics & Logging'));
-        category('advanced', 'tcp_tc', _('TCP/TC BPF'));
+        category('advanced', 'probes', _('Measurement Probes'), true);
+        category('advanced', 'thresholds', _('Delay Thresholds & Adjustment'), true);
+        category('advanced', 'factors', _('Adaptive Rate Factors & EWMA'), true);
+        category('advanced', 'bufferbloat', _('Bufferbloat Detection & Sleep'), true);
+        category('advanced', 'timers', _('Stall Protection & Timers'), true);
+        category('advanced', 'logging', _('Diagnostics & Logging'), true);
+        category('advanced', 'tcp_tc', _('TCP/TC BPF'), true);
         orderTab('advanced', [
             '_category_probes', 'ping_type', 'ping_dscp', 'reflectors_file',
             'reflectors', 'no_pingers', 'reflector_ping_interval_s',
@@ -1074,8 +1083,8 @@ return view.extend({
         ]);
 
         /* Reflector Health: checks/deadlines, replacement/comparison. */
-        category('health', 'checks', _('Health Checks & Deadlines'));
-        category('health', 'replacement', _('Replacement & Comparison'));
+        category('health', 'checks', _('Health Checks & Deadlines'), true);
+        category('health', 'replacement', _('Replacement & Comparison'), true);
         orderTab('health', [
             '_category_checks', 'reflector_health_check_interval_s',
             'reflector_response_deadline_s',
