@@ -677,9 +677,10 @@ return view.extend({
 
         o = moptDyn('advanced', form.Value, 'reflector_ping_interval_s',
             _('Ping Interval (s)'),
-            _('Time between pings to each individual reflector.'));
+            _('Time between pings to each individual reflector ' +
+              '(total ping rate is Number of Active Pingers / interval).'));
         o.datatype = 'float';
-        o.default  = '0.3';
+        o.default  = '1.0';
 
         o = moptDyn('advanced', form.DynamicList, 'reflectors',
             _('Reflectors'),
@@ -690,35 +691,35 @@ return view.extend({
         o = moptDyn('advanced', form.Value, 'dl_owd_delta_delay_thr_ms',
             _('DL Delay Threshold (ms)'),
             _('OWD delta above this counts as a bufferbloat event for download.'));
-        o.datatype = 'float'; o.default = '30.0';
+        o.datatype = 'float'; o.default = '20.0';
 
         o = moptDyn('advanced', form.Value, 'ul_owd_delta_delay_thr_ms',
             _('UL Delay Threshold (ms)'),
             _('OWD delta above this counts as a bufferbloat event for upload. ' +
               'The upload counterpart of the DL delay threshold.'));
-        o.datatype = 'float'; o.default = '30.0';
+        o.datatype = 'float'; o.default = '20.0';
 
         o = moptDyn('advanced', form.Value, 'dl_avg_owd_delta_max_adjust_up_thr_ms',
             _('DL Avg OWD Max Adjust-Up Threshold (ms)'),
             _('At or below this average OWD delta, rate increases at maximum speed.'));
-        o.datatype = 'float'; o.default = '10.0';
+        o.datatype = 'float'; o.default = '8.0';
 
         o = moptDyn('advanced', form.Value, 'ul_avg_owd_delta_max_adjust_up_thr_ms',
             _('UL Avg OWD Max Adjust-Up Threshold (ms)'),
             _('Upload counterpart of the adjust-up threshold: at or below this ' +
               'average OWD delta, the upload rate increases at maximum speed.'));
-        o.datatype = 'float'; o.default = '10.0';
+        o.datatype = 'float'; o.default = '8.0';
 
         o = moptDyn('advanced', form.Value, 'dl_avg_owd_delta_max_adjust_down_thr_ms',
             _('DL Avg OWD Max Adjust-Down Threshold (ms)'),
             _('At or above this average OWD delta, rate decreases at maximum speed.'));
-        o.datatype = 'float'; o.default = '60.0';
+        o.datatype = 'float'; o.default = '40.0';
 
         o = moptDyn('advanced', form.Value, 'ul_avg_owd_delta_max_adjust_down_thr_ms',
             _('UL Avg OWD Max Adjust-Down Threshold (ms)'),
             _('Upload counterpart of the adjust-down threshold: at or above this ' +
               'average OWD delta, the upload rate is reduced at maximum severity.'));
-        o.datatype = 'float'; o.default = '60.0';
+        o.datatype = 'float'; o.default = '40.0';
 
         o = moptDyn('advanced', form.Value, 'alpha_baseline_increase',
             _('Baseline EWMA α (increase)'),
@@ -735,7 +736,7 @@ return view.extend({
             _('Smoothing factor for the OWD delta above baseline. This smoothed ' +
               'value scales how hard the rate is reduced on bufferbloat. Small = ' +
               'steadier and slower to react; large = reacts faster to spikes.'));
-        o.datatype = 'float'; o.default = '0.095';
+        o.datatype = 'float'; o.default = '0.15';
 
         o = moptDyn('advanced', form.Value, 'shaper_rate_min_adjust_down_bufferbloat',
             _('Min Rate Down Factor (bufferbloat)'),
@@ -793,7 +794,7 @@ return view.extend({
         o = moptDyn('advanced', form.Value, 'bufferbloat_refractory_period_ms',
             _('Bufferbloat Refractory Period (ms)'),
             _('Minimum time between consecutive rate-down adjustments.'));
-        o.datatype = 'uinteger'; o.default = '300';
+        o.datatype = 'uinteger'; o.default = '1000';
 
         o = moptDyn('advanced', form.Value, 'decay_refractory_period_ms',
             _('Decay Refractory Period (ms)'),
@@ -913,7 +914,7 @@ return view.extend({
         o = moptDyn('health', form.Value, 'reflector_response_deadline_s',
             _('Response Deadline (s)'),
             _('A reflector is counted as non-responsive if it has not replied within this time.'));
-        o.datatype = 'float'; o.default = '1';
+        o.datatype = 'float'; o.default = '3';
 
         o = moptDyn('health', form.Value, 'reflector_misbehaving_detection_window',
             _('Misbehaving Detection Window (checks)'),

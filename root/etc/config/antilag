@@ -52,7 +52,7 @@ config antilag 'wan'
 
     # ── Pinger ───────────────────────────────────────────────
     option no_pingers '6'
-    option reflector_ping_interval_s '0.3'
+    option reflector_ping_interval_s '1.0'
 
     # First no_pingers entries are active; the rest are spares
     # used to replace misbehaving reflectors.
@@ -68,17 +68,17 @@ config antilag 'wan'
     list reflectors '208.67.222.222'
 
     # ── OWD thresholds (ms) ──────────────────────────────────
-    option dl_avg_owd_delta_max_adjust_up_thr_ms   '10.0'
-    option ul_avg_owd_delta_max_adjust_up_thr_ms   '10.0'
-    option dl_owd_delta_delay_thr_ms               '30.0'
-    option ul_owd_delta_delay_thr_ms               '30.0'
-    option dl_avg_owd_delta_max_adjust_down_thr_ms '60.0'
-    option ul_avg_owd_delta_max_adjust_down_thr_ms '60.0'
+    option dl_avg_owd_delta_max_adjust_up_thr_ms   '8.0'
+    option ul_avg_owd_delta_max_adjust_up_thr_ms   '8.0'
+    option dl_owd_delta_delay_thr_ms               '20.0'
+    option ul_owd_delta_delay_thr_ms               '20.0'
+    option dl_avg_owd_delta_max_adjust_down_thr_ms '40.0'
+    option ul_avg_owd_delta_max_adjust_down_thr_ms '40.0'
 
     # ── EWMA / baseline ──────────────────────────────────────
     option alpha_baseline_increase '0.001'
     option alpha_baseline_decrease '0.9'
-    option alpha_delta_ewma        '0.095'
+    option alpha_delta_ewma        '0.15'
 
     # ── Rate adjustment multipliers ──────────────────────────
     option shaper_rate_min_adjust_down_bufferbloat '0.99'
@@ -92,12 +92,12 @@ config antilag 'wan'
     option bufferbloat_detection_window '6'
     option bufferbloat_detection_thr    '3'
     option high_load_thr                '0.75'
-    option bufferbloat_refractory_period_ms '300'
+    option bufferbloat_refractory_period_ms '1000'
     option decay_refractory_period_ms       '1000'
 
     # ── Reflector health ─────────────────────────────────────
     option reflector_health_check_interval_s         '1'
-    option reflector_response_deadline_s             '1'
+    option reflector_response_deadline_s             '3'
     option reflector_misbehaving_detection_window    '60'
     option reflector_misbehaving_detection_thr       '3'
     option reflector_replacement_interval_s          '3600'

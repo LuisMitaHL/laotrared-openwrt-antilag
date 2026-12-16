@@ -287,23 +287,23 @@ void config_set_defaults(cake_config_t *cfg)
     cfg->connection_active_thr_kbps = 2000;
 
     cfg->no_pingers                 = 6;
-    cfg->reflector_ping_interval_us = 300000;   /* 0.3 s */
+    cfg->reflector_ping_interval_us = 1000000;  /* 1.0 s, per reflector */
 
     /* Built-in reflectors */
     set_default_reflectors(cfg);
 
     /* OWD thresholds (µs) */
-    cfg->dl_avg_owd_delta_max_adjust_up_thr_us   = 10000;
-    cfg->ul_avg_owd_delta_max_adjust_up_thr_us   = 10000;
-    cfg->dl_owd_delta_delay_thr_us               = 30000;
-    cfg->ul_owd_delta_delay_thr_us               = 30000;
-    cfg->dl_avg_owd_delta_max_adjust_down_thr_us = 60000;
-    cfg->ul_avg_owd_delta_max_adjust_down_thr_us = 60000;
+    cfg->dl_avg_owd_delta_max_adjust_up_thr_us   = 8000;
+    cfg->ul_avg_owd_delta_max_adjust_up_thr_us   = 8000;
+    cfg->dl_owd_delta_delay_thr_us               = 20000;
+    cfg->ul_owd_delta_delay_thr_us               = 20000;
+    cfg->dl_avg_owd_delta_max_adjust_down_thr_us = 40000;
+    cfg->ul_avg_owd_delta_max_adjust_down_thr_us = 40000;
 
     /* EWMA alphas (_fp = value * 1,000,000) */
     cfg->alpha_baseline_increase =    1000;   /* 0.001 */
     cfg->alpha_baseline_decrease = 900000;    /* 0.9   */
-    cfg->alpha_delta_ewma        =  95000;    /* 0.095 */
+    cfg->alpha_delta_ewma        = 150000;    /* 0.15  */
 
     /* Rate multipliers (_fp) */
     cfg->shaper_rate_min_adjust_down_bufferbloat = 990000;   /* 0.99 */
@@ -319,12 +319,12 @@ void config_set_defaults(cake_config_t *cfg)
     cfg->high_load_thr                = 750000;  /* 0.75 _fp */
 
     /* Refractory periods (µs) */
-    cfg->bufferbloat_refractory_period_us = 300000;          /* 300 ms */
+    cfg->bufferbloat_refractory_period_us = 1000000;         /* 1 s    */
     cfg->decay_refractory_period_us       = 1000000;         /* 1 s    */
 
     /* Reflector health */
     cfg->reflector_health_check_interval_us     = 1000000;            /* 1 s   */
-    cfg->reflector_response_deadline_us         = 1000000;            /* 1 s   */
+    cfg->reflector_response_deadline_us         = 3000000;            /* 3 s   */
     cfg->reflector_misbehaving_detection_window = 60;
     cfg->reflector_misbehaving_detection_thr    = 3;
     cfg->reflector_replacement_interval_us      = 3600LL * 1000000LL; /* 1 hr  */
