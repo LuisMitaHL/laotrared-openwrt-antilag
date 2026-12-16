@@ -206,6 +206,8 @@ The LuCI Overview page displays a live status widget that polls every 3 seconds,
 | OWD DL / UL Δ | One-way delay delta above baseline — turns red above +10ms |
 | Uptime | Time since daemon started |
 
+The status widget also renders **live history charts** from a daemon-side ring buffer of the last 120 samples (one per second). On older daemons the web UI falls back to a local 60-sample browser-side ring. The charts show achieved vs. shaper throughput (dashed lines are the CAKE shaper rate), OWD delta, OWD baseline, and load classification (Idle / Low / High / Bufferbloat). The same history is available in the status JSON (`history` array) and through `ubus call antilag.<section> status`.
+
 The Services → Antilag page shows the same basic status and can additionally show **live per-tin CAKE statistics** (the netlink equivalent of `tc -s qdisc show`) for the download (IFB) and upload (WAN) qdiscs, one table per direction. These tables are **hidden by default** — enable them with the *Show CAKE tin statistics* checkbox on that page (the choice is remembered per browser). The Overview widget never shows them; it renders the basic status data only.
 
 | Field | Description |
