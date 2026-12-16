@@ -54,6 +54,7 @@
 #include "config.h"
 #include "control.h"
 #include "records.h"
+#include "history.h"
 #include "instance_lock.h"
 #include "rate_monitor.h"
 #include "tc_netlink.h"
@@ -261,6 +262,9 @@ typedef struct {
     char status_path[96];       /* /var/run/antilag-<instance>.json     */
     char status_tmp_path[104];  /* /var/run/antilag-<instance>.json.tmp */
     int64_t t_started_us;       /* monotonic start time for uptime   */
+
+    /* Bounded live-history ring exposed to LuCI charts */
+    history_t history;
 } autorate_t;
 
 /* ────────────────────────────────────────────────────────────── */
@@ -403,6 +407,67 @@ static const char *state_str(int s)
         case STATE_WAITING: return "waiting";
         default:          return "running";
     }
+}
+
+static void reflector_baseline_avg_ms10(const autorate_t *ar,
+                                        int32_t *dl_ms10, int32_t *ul_ms10)
+{
+    int64_t sum_dl = 0, sum_ul = 0;
+    int n = 0;
+
+    for (int i = 0; i < ar->no_active_reflectors; i++) {
+        if (ar->reflectors[i].baseline_valid) {
+            sum_dl += ar->reflectors[i].dl_owd_baseline_us;
+            sum_ul += ar->reflectors[i].ul_owd_baseline_us;
+            n++;
+        }
+    }
+
+    if (n > 0) {
+        *dl_ms10 = (int32_t)((sum_dl / n + 50LL) / 100LL);
+        *ul_ms10 = (int32_t)((sum_ul / n + 50LL) / 100LL);
+    } else {
+        *dl_ms10 = 0;
+        *ul_ms10 = 0;
+    }
+}
+
+static void history_capture(autorate_t *ar)
+{
+    int32_t base_dl_ms10, base_ul_ms10;
+    reflector_baseline_avg_ms10(ar, &base_dl_ms10, &base_ul_ms10);
+
+    int32_t active = ar->no_active_reflectors;
+    if (active < 0)
+        active = 0;
+    if (active > UINT16_MAX)
+        active = UINT16_MAX;
+
+    int32_t spare = ar->pool_n > ar->no_active_reflectors
+                  ? ar->pool_n - ar->no_active_reflectors : 0;
+    if (spare < 0)
+        spare = 0;
+    if (spare > UINT16_MAX)
+        spare = UINT16_MAX;
+
+    history_sample_t s = {
+        .ts_ms = records_now_ms(),
+        .shaper_dl_kbps = ar->shaper_rate_kbps[DIR_DL],
+        .shaper_ul_kbps = ar->shaper_rate_kbps[DIR_UL],
+        .achieved_dl_kbps = ar->achieved_rate_kbps[DIR_DL],
+        .achieved_ul_kbps = ar->achieved_rate_kbps[DIR_UL],
+        .baseline_dl_ms10 = base_dl_ms10,
+        .baseline_ul_ms10 = base_ul_ms10,
+        .delta_dl_ms10 = (int32_t)((ar->avg_owd_delta_us[DIR_DL] + 50LL) / 100LL),
+        .delta_ul_ms10 = (int32_t)((ar->avg_owd_delta_us[DIR_UL] + 50LL) / 100LL),
+        .load_dl = (uint8_t)ar->load_condition[DIR_DL],
+        .load_ul = (uint8_t)ar->load_condition[DIR_UL],
+        .bb_dl = (uint8_t)(ar->bufferbloat_detected[DIR_DL] ? 1 : 0),
+        .bb_ul = (uint8_t)(ar->bufferbloat_detected[DIR_UL] ? 1 : 0),
+        .active_reflectors = (uint16_t)active,
+        .spare_reflectors = (uint16_t)spare,
+    };
+    history_add(&ar->history, &s, HISTORY_INTERVAL_MS);
 }
 
 /*
@@ -614,6 +679,27 @@ static void write_status_file(autorate_t *ar)
             r->last_response_us > 0 ? 1 : 0, last_ms,
             (i + 1 < ar->no_active_reflectors) ? "," : "");
     }
+    fprintf(f, "  ],\n  \"history\": [\n");
+
+    size_t hcount = history_count(&ar->history);
+    for (size_t i = 0; i < hcount; i++) {
+        const history_sample_t *s = history_at(&ar->history, i);
+        fprintf(f,
+            "    { \"ts_ms\": %lld, \"shaper_dl_kbps\": %u, "
+            "\"shaper_ul_kbps\": %u, \"achieved_dl_kbps\": %u, "
+            "\"achieved_ul_kbps\": %u, \"baseline_dl_ms10\": %d, "
+            "\"baseline_ul_ms10\": %d, \"delta_dl_ms10\": %d, "
+            "\"delta_ul_ms10\": %d, \"load_dl\": \"%s\", "
+            "\"load_ul\": \"%s\", \"bb_dl\": %u, \"bb_ul\": %u, "
+            "\"active_reflectors\": %u, \"spare_reflectors\": %u }%s\n",
+            (long long)s->ts_ms, s->shaper_dl_kbps, s->shaper_ul_kbps,
+            s->achieved_dl_kbps, s->achieved_ul_kbps,
+            s->baseline_dl_ms10, s->baseline_ul_ms10,
+            s->delta_dl_ms10, s->delta_ul_ms10,
+            history_load_name(s->load_dl), history_load_name(s->load_ul),
+            s->bb_dl, s->bb_ul, s->active_reflectors, s->spare_reflectors,
+            (i + 1 < hcount) ? "," : "");
+    }
     fprintf(f, "  ]\n");
 
     if (have_dl)
@@ -783,6 +869,32 @@ static int fill_ubus_status(struct blob_buf *b, void *priv)
         blobmsg_close_table(b, rt);
     }
     blobmsg_close_array(b, arr);
+
+    size_t hcount = history_count(&ar->history);
+    void *harr = blobmsg_open_array(b, "history");
+    for (size_t i = 0; i < hcount; i++) {
+        const history_sample_t *s = history_at(&ar->history, i);
+        void *ht = blobmsg_open_table(b, NULL);
+        blobmsg_add_u64(b, "ts_ms", (uint64_t)s->ts_ms);
+        blobmsg_add_u32(b, "shaper_dl_kbps", s->shaper_dl_kbps);
+        blobmsg_add_u32(b, "shaper_ul_kbps", s->shaper_ul_kbps);
+        blobmsg_add_u32(b, "achieved_dl_kbps", s->achieved_dl_kbps);
+        blobmsg_add_u32(b, "achieved_ul_kbps", s->achieved_ul_kbps);
+        blobmsg_add_u32(b, "baseline_dl_ms10",
+                        (uint32_t)s->baseline_dl_ms10);
+        blobmsg_add_u32(b, "baseline_ul_ms10",
+                        (uint32_t)s->baseline_ul_ms10);
+        blobmsg_add_u32(b, "delta_dl_ms10", (uint32_t)s->delta_dl_ms10);
+        blobmsg_add_u32(b, "delta_ul_ms10", (uint32_t)s->delta_ul_ms10);
+        blobmsg_add_string(b, "load_dl", history_load_name(s->load_dl));
+        blobmsg_add_string(b, "load_ul", history_load_name(s->load_ul));
+        blobmsg_add_u8(b, "bb_dl", s->bb_dl);
+        blobmsg_add_u8(b, "bb_ul", s->bb_ul);
+        blobmsg_add_u32(b, "active_reflectors", s->active_reflectors);
+        blobmsg_add_u32(b, "spare_reflectors", s->spare_reflectors);
+        blobmsg_close_table(b, ht);
+    }
+    blobmsg_close_array(b, harr);
     return 0;
 }
 
@@ -2438,6 +2550,7 @@ static void rate_timer_cb(struct uloop_timeout *t)
         ar->global_timeout = 0;
         ar->sustained_idle = 0;
         ar->t_sustained_idle_us = 0;
+        history_capture(ar);
         write_status_file(ar);
         goto rearm;
     }
@@ -2547,6 +2660,9 @@ static void rate_timer_cb(struct uloop_timeout *t)
             records_emit(1, buf);
         ar->t_last_summary_us = now;
     }
+
+    /* Capture one live-history sample per second */
+    history_capture(ar);
 
     /* Update LuCI status file every rate-monitor tick */
     write_status_file(ar);
@@ -2960,6 +3076,7 @@ static int daemon_run(const char *section)
     ar.rm.tx_fd   = -1;
     ar.link_fd    = -1;
     ar.main_state = STATE_WAITING;
+    history_init(&ar.history);
 
     /* ── Load configuration ──────────────────────────────────── */
     if (config_load(section, &ar.cfg) < 0) {
