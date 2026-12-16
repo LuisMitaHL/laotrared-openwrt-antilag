@@ -38,6 +38,7 @@
 #include <signal.h>
 #include <syslog.h>
 #include <time.h>
+#include <limits.h>
 #include <sys/wait.h>
 #include <sys/socket.h>
 #include <arpa/inet.h>
@@ -160,6 +161,11 @@ typedef struct {
     /* Achieved rates */
     uint32_t achieved_rate_kbps[2];
     int      achieved_rate_updated[2];
+
+    /* Kernel CAKE byte-counter sampling for achieved rates */
+    uint64_t cake_prev_sent_bytes[2];
+    int64_t  cake_prev_sent_us[2];
+    int      cake_prev_sent_valid[2];
 
     /* Load classification */
     int      load_condition[2];
@@ -1605,14 +1611,43 @@ static void icmp_reply_cb(struct uloop_fd *ufd, unsigned int events)
     for (;;) {
         uint8_t buf[1500];  /* full Ethernet MTU – prevents silent truncation */
         struct sockaddr_in src;
-        socklen_t slen = sizeof(src);
+        struct iovec iov;
+        struct msghdr msg;
+        char cbuf[128];
+        struct timespec rx_ts;
+        int rx_ts_valid = 0;
+        int64_t rx_wall_us = 0;
 
-        ssize_t n = recvfrom(ufd->fd, buf, sizeof(buf), 0,
-                             (struct sockaddr *)&src, &slen);
+        memset(&msg, 0, sizeof(msg));
+        memset(&src, 0, sizeof(src));
+        iov.iov_base = buf;
+        iov.iov_len = sizeof(buf);
+        msg.msg_name = &src;
+        msg.msg_namelen = sizeof(src);
+        msg.msg_iov = &iov;
+        msg.msg_iovlen = 1;
+        msg.msg_control = cbuf;
+        msg.msg_controllen = sizeof(cbuf);
+
+        ssize_t n = recvmsg(ufd->fd, &msg, 0);
         if (n < 0) {
             if (errno == EAGAIN || errno == EWOULDBLOCK) return;
             return;
         }
+
+        for (struct cmsghdr *cm = CMSG_FIRSTHDR(&msg); cm;
+             cm = CMSG_NXTHDR(&msg, cm)) {
+            if (cm->cmsg_level == SOL_SOCKET &&
+                cm->cmsg_type == SCM_TIMESTAMPNS &&
+                cm->cmsg_len >= CMSG_LEN(sizeof(rx_ts))) {
+                memcpy(&rx_ts, CMSG_DATA(cm), sizeof(rx_ts));
+                rx_wall_us = (int64_t)rx_ts.tv_sec * 1000000LL
+                           + rx_ts.tv_nsec / 1000LL;
+                rx_ts_valid = 1;
+                break;
+            }
+        }
+
         if ((size_t)n < sizeof(struct iphdr)) continue;
 
         struct iphdr *iph = (struct iphdr *)buf;
@@ -1627,6 +1662,17 @@ static void icmp_reply_cb(struct uloop_fd *ufd, unsigned int events)
         if (ntohs(icmph->un.echo.id) != ar->ping_id) continue;
 
         int64_t t_now_us = now_us();
+        if (rx_ts_valid) {
+            /*
+             * SO_TIMESTAMPNS stamps packet arrival in the kernel using
+             * CLOCK_REALTIME, before userspace scheduling delay.  Map it
+             * onto the monotonic timeline for RTT/EWMA calculations.
+             */
+            int64_t now_wall_us = realtime_now_us();
+            int64_t delay_us = now_wall_us - rx_wall_us;
+            if (delay_us >= 0 && delay_us < 2000000LL)
+                t_now_us -= delay_us;
+        }
 
         /* ── ICMP Echo Reply (type 0) – ping_type 0 ─────────── */
         if (icmph->type == ICMP_ECHOREPLY) {
@@ -1705,7 +1751,9 @@ static void icmp_reply_cb(struct uloop_fd *ufd, unsigned int events)
             uint32_t orig_ms   = slot->originate_ms;
             uint32_t recv_ms   = ntohl(tsb->receive);
             uint32_t tx_ms     = ntohl(tsb->transmit);
-            uint32_t local_ms  = ms_since_midnight_realtime();
+            uint32_t local_ms  = rx_ts_valid
+                ? ms_since_midnight_wall_us(rx_wall_us)
+                : ms_since_midnight_realtime();
 
             /* RFC 792: the reflector echoes originate verbatim. */
             if (ntohl(tsb->originate) != orig_ms)
@@ -1871,6 +1919,13 @@ static int start_pinger(autorate_t *ar)
                        &tos, sizeof(tos)) < 0)
             syslog(LOG_WARNING, "ping DSCP %d (TOS 0x%02x): %m",
                    ar->cfg.ping_dscp, tos);
+    }
+
+    {
+        int one = 1;
+        if (setsockopt(ar->icmp_sock, SOL_SOCKET, SO_TIMESTAMPNS,
+                       &one, sizeof(one)) < 0)
+            syslog(LOG_DEBUG, "icmp: SO_TIMESTAMPNS: %m");
     }
 
     /*
@@ -2151,6 +2206,58 @@ rearm:
 /* ────────────────────────────────────────────────────────────── */
 /*  Rate-monitor timer callback (~200 ms)                         */
 /* ────────────────────────────────────────────────────────────── */
+static uint32_t delta_bytes_to_kbps(uint64_t bytes, int64_t elapsed_us)
+{
+    if (elapsed_us <= 0)
+        elapsed_us = 1;
+    uint64_t e = (uint64_t)elapsed_us;
+    uint64_t q = bytes / e;
+    uint64_t r = bytes % e;
+
+    if (q > UINT32_MAX / 8000ULL)
+        return UINT32_MAX;
+    uint64_t kbps = q * 8000ULL;
+    if (r) {
+        if (r > UINT64_MAX / 8000ULL)
+            return UINT32_MAX;
+        kbps += (r * 8000ULL) / e;
+    }
+    return kbps > UINT32_MAX ? UINT32_MAX : (uint32_t)kbps;
+}
+
+/*
+ * Sample cumulative CAKE sent_bytes for both qdiscs and override the
+ * sysfs rate when a kernel counter delta is available.  The sysfs sample
+ * remains as the fallback for missing qdiscs, startups, and counter resets.
+ */
+static void sample_cake_achieved_rates(autorate_t *ar, int64_t now)
+{
+    const char *ifs[2] = { ar->cfg.dl_if, ar->cfg.ul_if };
+    int ready[2] = { ar->dl_setup_done, ar->ul_setup_done };
+
+    for (int d = 0; d < 2; d++) {
+        if (!ar->tc_nl || !ready[d]) {
+            ar->cake_prev_sent_valid[d] = 0;
+            continue;
+        }
+        cake_qdisc_stats_t st = { 0 };
+        if (tc_cake_get_stats(ar->tc_nl, ifs[d], &st) < 0) {
+            ar->cake_prev_sent_valid[d] = 0;
+            continue;
+        }
+        if (ar->cake_prev_sent_valid[d]) {
+            int64_t elapsed = now - ar->cake_prev_sent_us[d];
+            if (st.sent_bytes >= ar->cake_prev_sent_bytes[d]) {
+                uint64_t delta = st.sent_bytes - ar->cake_prev_sent_bytes[d];
+                ar->achieved_rate_kbps[d] = delta_bytes_to_kbps(delta, elapsed);
+            }
+        }
+        ar->cake_prev_sent_bytes[d] = st.sent_bytes;
+        ar->cake_prev_sent_us[d] = now;
+        ar->cake_prev_sent_valid[d] = 1;
+    }
+}
+
 static void rate_timer_cb(struct uloop_timeout *t)
 {
     autorate_t    *ar = container_of(t, autorate_t, rate_timer);
@@ -2178,10 +2285,11 @@ static void rate_timer_cb(struct uloop_timeout *t)
                               &ar->achieved_rate_kbps[DIR_DL],
                               &ar->achieved_rate_kbps[DIR_UL]);
 
+    int64_t now = now_us();
+    sample_cake_achieved_rates(ar, now);
+
     ar->achieved_rate_updated[DIR_DL] = 1;
     ar->achieved_rate_updated[DIR_UL] = 1;
-
-    int64_t now = now_us();
 
     if (ar->main_state == STATE_IDLE) {
         if (ar->achieved_rate_kbps[DIR_DL] > c->connection_active_thr_kbps ||
