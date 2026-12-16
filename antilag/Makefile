@@ -82,6 +82,10 @@ define Package/antilag/install
 	$(INSTALL_BIN) $(PKG_ROOT)/root/etc/init.d/antilag \
 		$(1)/etc/init.d/
 
+	$(INSTALL_DIR) $(1)/usr/libexec/rpcd
+	$(INSTALL_BIN) $(PKG_ROOT)/root/usr/libexec/rpcd/luci.antilag \
+		$(1)/usr/libexec/rpcd/
+
 	$(INSTALL_DIR) $(1)/etc/config
 	$(INSTALL_CONF) $(PKG_ROOT)/root/etc/config/antilag \
 		$(1)/etc/config/

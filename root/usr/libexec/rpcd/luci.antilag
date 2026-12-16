@@ -1,0 +1,113 @@
+#!/bin/sh
+# rpcd helper for luci-app-antilag configuration validation.
+#
+# ubus -v list luci.antilag
+# ubus call luci.antilag validate '{"section":"wan"}'
+# ubus call luci.antilag validate '{"section":""}'   # all enabled sections
+
+PROG=/usr/sbin/antilag
+
+. /lib/functions.sh
+. /usr/share/libubox/jshn.sh
+
+emit_result() {
+	local ok="$1" output="$2"
+
+	json_init
+	if [ "$ok" -eq 1 ]; then
+		json_add_boolean ok 1
+	else
+		json_add_boolean ok 0
+	fi
+	json_add_string output "$output"
+	json_dump
+	json_cleanup
+}
+
+validate_one() {
+	local section="$1" output rc
+
+	output="$("$PROG" validate "$section" 2>&1)"
+	rc=$?
+	if [ "$rc" -eq 0 ]; then
+		emit_result 1 "$output"
+	else
+		emit_result 0 "$output"
+	fi
+}
+
+validate_enabled_section() {
+	local cfg="$1" enabled output rc
+
+	config_get_bool enabled "$cfg" enabled 0
+	[ "$enabled" -eq 1 ] || return 0
+
+	output="$("$PROG" validate "$cfg" 2>&1)"
+	rc=$?
+	if [ -n "$VALIDATE_OUTPUT" ]; then
+		VALIDATE_OUTPUT="${VALIDATE_OUTPUT}
+${output}"
+	else
+		VALIDATE_OUTPUT="$output"
+	fi
+	[ "$rc" -eq 0 ] || VALIDATE_OK=0
+}
+
+validate_all_enabled() {
+	VALIDATE_OK=1
+	VALIDATE_OUTPUT=""
+
+	if ! config_load antilag; then
+		emit_result 0 "antilag: cannot load UCI package 'antilag'"
+		return 0
+	fi
+
+	config_foreach validate_enabled_section antilag
+
+	if [ -z "$VALIDATE_OUTPUT" ]; then
+		emit_result 1 "antilag: no enabled instances"
+	else
+		emit_result "$VALIDATE_OK" "$VALIDATE_OUTPUT"
+	fi
+}
+
+validate_request() {
+	local input section=""
+
+	read -r input
+	if [ -n "$input" ]; then
+		json_load "$input"
+		json_get_var section section
+		json_cleanup
+	fi
+
+	case "$section" in
+		'')
+			validate_all_enabled
+			;;
+		*[!A-Za-z0-9_-]*)
+			emit_result 0 "antilag: invalid section name"
+			;;
+		*)
+			validate_one "$section"
+			;;
+	esac
+}
+
+case "$1" in
+	list)
+		json_init
+		json_add_object "validate"
+			json_add_string "section" "str"
+		json_close_object
+		json_dump
+		json_cleanup
+		;;
+	call)
+		case "$2" in
+			validate)
+				validate_request
+				;;
+		esac
+		;;
+esac
