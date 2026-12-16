@@ -538,6 +538,8 @@ static void write_status_file(autorate_t *ar)
         "  \"avg_owd_dl_ms10\": %ld,\n"
         "  \"avg_owd_ul_ms10\": %ld,\n"
         "  \"active_reflectors\": %d,\n"
+        "  \"ping_type\": \"%s\",\n"
+        "  \"ping_dscp\": %d,\n"
         "  \"uptime_s\": %lld,\n",
         ar->cfg.instance_id,
         state_str(ar->main_state),
@@ -555,6 +557,8 @@ static void write_status_file(autorate_t *ar)
         dl_owd_ms10,
         ul_owd_ms10,
         ar->no_active_reflectors,
+        ar->cfg.ping_type == 1 ? "timestamp" : "echo",
+        ar->cfg.ping_dscp,
         (long long)uptime_s
     );
     fprintf(f, "  \"error\": ");
@@ -688,6 +692,7 @@ static int fill_ubus_status(struct blob_buf *b, void *priv)
     blobmsg_add_string(b, "error", ar->last_error);
     blobmsg_add_string(b, "ping_type",
                        ar->cfg.ping_type == 1 ? "timestamp" : "echo");
+    blobmsg_add_u32(b, "ping_dscp", (uint32_t)ar->cfg.ping_dscp);
 
     ubus_add_dir(b, "download", ar, DIR_DL, &dl_stats, have_dl);
     ubus_add_dir(b, "upload", ar, DIR_UL, &ul_stats, have_ul);
@@ -1846,6 +1851,14 @@ static int start_pinger(autorate_t *ar)
                            IPPROTO_ICMP);
     if (ar->icmp_sock < 0)
         return -1;
+
+    if (ar->cfg.ping_dscp > 0) {
+        int tos = (ar->cfg.ping_dscp & 0x3f) << 2;
+        if (setsockopt(ar->icmp_sock, IPPROTO_IP, IP_TOS,
+                       &tos, sizeof(tos)) < 0)
+            syslog(LOG_WARNING, "ping DSCP %d (TOS 0x%02x): %m",
+                   ar->cfg.ping_dscp, tos);
+    }
 
     /*
      * Optional device binding (multi-WAN).  Without it, policy routing
