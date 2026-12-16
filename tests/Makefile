@@ -19,13 +19,19 @@ test_rate_monitor: test_rate_monitor.c ../src/rate_monitor.c \
 test_control: test_control.c ../src/control.c ../src/control.h
 	$(CC) $(CFLAGS) -I../src -o $@ test_control.c ../src/control.c
 
-test: test_config test_rate_monitor test_control
+test_ubus_status: test_ubus_status.c ../src/ubus_status.c ../src/ubus_status.h \
+	stub/libubus.h stub/libubox/blobmsg.h
+	$(CC) $(CFLAGS) -Istub -I../src -o $@ \
+		test_ubus_status.c ../src/ubus_status.c
+
+test: test_config test_rate_monitor test_control test_ubus_status
 	mkdir -p $(TESTNET)/ifb0/statistics \
 	         $(TESTNET)/wan/statistics \
 	         $(TESTNET)/eth0/statistics
 	./test_config
 	./test_rate_monitor
 	./test_control
+	./test_ubus_status
 
 clean:
-	rm -f test_config test_rate_monitor test_control
+	rm -f test_config test_rate_monitor test_control test_ubus_status
