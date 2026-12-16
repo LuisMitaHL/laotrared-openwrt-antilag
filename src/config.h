@@ -144,16 +144,16 @@ typedef struct {
     int      qdisc_stats_debug;
 
     /*
-     * log_records – emit structured cake-autorate-compatible records to
-     * syslog: DATA, SHAPER, REFLECTOR, SUMMARY and LOAD.  Off by default
-     * because DATA is emitted per ping reply.
+     * log_records – emit compact single-line JSON records to syslog
+     * (D, S, L, R, U tags).  Off by default because D is emitted per ping
+     * reply.  Intended for captures and machine/AI analysis.
      * UCI option: log_records (dynamic instances only)
      */
     int      log_records;
 
     /*
-     * log_census – emit opt-in Phase 5a META/CENSUS diagnostics to syslog.
-     * CENSUS runs every 5 s and includes shaper/OWD/load, CAKE tin totals,
+     * log_census – emit opt-in compact M/C JSON diagnostics to syslog.
+     * C runs every 5 s and includes shaper/OWD/load, CAKE tin totals,
      * and aggregate TCP socket diagnostics.  Off by default; no shaping or
      * control behavior depends on it.
      * UCI option: log_census (dynamic instances only)
