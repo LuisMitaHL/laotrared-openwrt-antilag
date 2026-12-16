@@ -288,10 +288,9 @@ function buildMiniChart(title, series, fmt, forceMinMax) {
     var svg = svgEl('svg', {
         viewBox: '0 0 ' + W + ' ' + H,
         width: '100%',
-        height: String(H),
         role: 'img',
         'aria-label': title,
-        style: 'display:block;max-width:100%;overflow:visible'
+        style: 'display:block;width:100%;height:auto;max-width:100%;overflow:visible'
     });
 
     /* Horizontal guide lines */
@@ -330,8 +329,8 @@ function buildMiniChart(title, series, fmt, forceMinMax) {
     }).join(' · ');
 
     return E('div', {
-        'style': 'flex:1 1 260px;min-width:220px;border:1px solid rgba(127,127,127,0.25);' +
-                 'border-radius:4px;padding:0.45em 0.6em;'
+        'style': 'border:1px solid rgba(127,127,127,0.25);' +
+                 'border-radius:4px;padding:0.55em 0.7em;min-width:0;box-sizing:border-box'
     }, [
         E('div', { 'style': 'display:flex;justify-content:space-between;gap:0.5em;flex-wrap:wrap;font-size:90%' }, [
             E('strong', {}, title),
@@ -403,8 +402,10 @@ function buildCharts(sid) {
 
     return E('div', { 'class': 'cbi-section', 'style': 'margin-top:0.5em' }, [
         E('h3', {}, title),
-        E('div', { 'style': 'display:flex;gap:0.8em;flex-wrap:wrap' },
-            [ throughput, owd, baseline, load ])
+        E('div', {
+            'style': 'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));' +
+                     'gap:0.8em'
+        }, [ throughput, owd, baseline, load ])
     ]);
 }
 
@@ -526,7 +527,8 @@ function buildStatsTable(st) {
     var owdDlStyle = (st.avg_owd_dl_ms10 > 100) ? 'color:var(--error-color-medium,#c00)' : 'color:var(--text-color-medium,#555)';
     var owdUlStyle = (st.avg_owd_ul_ms10 > 100) ? 'color:var(--error-color-medium,#c00)' : 'color:var(--text-color-medium,#555)';
 
-    return E('table', { 'class': 'table', 'id': 'antilag_status_table' }, [
+    return E('div', { 'style': 'overflow-x:auto' }, [
+        E('table', { 'class': 'table', 'id': 'antilag_status_table', 'style': 'min-width:760px' }, [
         E('tr', { 'class': 'tr table-titles' }, [
             E('th', { 'class': 'th' }, _('Status')),
             E('th', { 'class': 'th' }, _('DL Shaped')),
@@ -550,6 +552,7 @@ function buildStatsTable(st) {
             loadCell(st.load_ul, st.bb_ul),
             E('td', { 'class': 'td', 'style': owdUlStyle },         fmtOwd(st.avg_owd_ul_ms10)),
             E('td', { 'class': 'td', 'style': 'color:var(--text-color-medium,#555)' },       fmtUptime(st.uptime_s))
+        ])
         ])
     ]);
 }
