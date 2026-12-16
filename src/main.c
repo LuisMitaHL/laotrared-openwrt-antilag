@@ -196,6 +196,7 @@ typedef struct {
     int64_t     t_last_comparison_us;
     int64_t     t_last_reflector_health_us;
     int64_t     global_last_response_us;
+    uint32_t    reflector_replacements;
 
     /* Integrated ICMP pinger (IPv4 raw socket) */
     int               icmp_sock;
@@ -521,9 +522,15 @@ static void write_status_file(autorate_t *ar)
     if (!f)
         return;
 
-    int64_t uptime_s   = (now_us() - ar->t_started_us) / 1000000LL;
+    int64_t now_us_val = now_us();
+    int64_t uptime_s   = (now_us_val - ar->t_started_us) / 1000000LL;
     long dl_owd_ms10   = (long)((ar->avg_owd_delta_us[DIR_DL] + 50LL) / 100LL);
     long ul_owd_ms10   = (long)((ar->avg_owd_delta_us[DIR_UL] + 50LL) / 100LL);
+    int spare = ar->pool_n > ar->no_active_reflectors
+              ? ar->pool_n - ar->no_active_reflectors : 0;
+    long long global_last_ms = (ar->global_last_response_us > 0 &&
+                                now_us_val > ar->global_last_response_us)
+        ? (long long)((now_us_val - ar->global_last_response_us) / 1000LL) : 0;
 
     fprintf(f,
         "{\n"
@@ -544,6 +551,10 @@ static void write_status_file(autorate_t *ar)
         "  \"avg_owd_dl_ms10\": %ld,\n"
         "  \"avg_owd_ul_ms10\": %ld,\n"
         "  \"active_reflectors\": %d,\n"
+        "  \"spare_reflectors\": %d,\n"
+        "  \"global_timeout\": %d,\n"
+        "  \"global_last_response_ms\": %lld,\n"
+        "  \"reflector_replacements\": %u,\n"
         "  \"ping_type\": \"%s\",\n"
         "  \"ping_dscp\": %d,\n"
         "  \"uptime_s\": %lld,\n",
@@ -563,13 +574,38 @@ static void write_status_file(autorate_t *ar)
         dl_owd_ms10,
         ul_owd_ms10,
         ar->no_active_reflectors,
+        spare,
+        ar->global_timeout,
+        global_last_ms,
+        ar->reflector_replacements,
         ar->cfg.ping_type == 1 ? "timestamp" : "echo",
         ar->cfg.ping_dscp,
         (long long)uptime_s
     );
     fprintf(f, "  \"error\": ");
     fprint_json_string(f, ar->last_error);
-    fprintf(f, "\n");
+    fprintf(f, ",\n  \"reflectors\": [\n");
+    for (int i = 0; i < ar->no_active_reflectors; i++) {
+        const reflector_t *r = &ar->reflectors[i];
+        long long last_ms = (r->last_response_us > 0 &&
+                             now_us_val > r->last_response_us)
+            ? (long long)((now_us_val - r->last_response_us) / 1000LL) : 0;
+        fprintf(f, "    { \"address\": ");
+        fprint_json_string(f, r->addr);
+        fprintf(f,
+            ", \"valid\": %d, \"dl_baseline_us\": %lld, "
+            "\"ul_baseline_us\": %lld, \"dl_delta_ewma_us\": %lld, "
+            "\"ul_delta_ewma_us\": %lld, \"offences\": %d, "
+            "\"last_response_ms\": %lld }%s\n",
+            r->baseline_valid,
+            (long long)r->dl_owd_baseline_us,
+            (long long)r->ul_owd_baseline_us,
+            (long long)r->dl_owd_delta_ewma_us,
+            (long long)r->ul_owd_delta_ewma_us,
+            r->sum_offences, last_ms,
+            (i + 1 < ar->no_active_reflectors) ? "," : "");
+    }
+    fprintf(f, "  ]\n");
 
     if (have_dl)
         fprint_qdisc_stats(f, "cake_dl", &dl_stats);
@@ -694,6 +730,14 @@ static int fill_ubus_status(struct blob_buf *b, void *priv)
     blobmsg_add_u64(b, "avg_owd_ul_ms10", (uint64_t)(int64_t)ul_owd_ms10);
     blobmsg_add_u32(b, "active_reflectors", (uint32_t)ar->no_active_reflectors);
     blobmsg_add_u32(b, "spare_reflectors", (uint32_t)spare);
+    blobmsg_add_u8(b, "global_timeout", ar->global_timeout ? 1 : 0);
+    blobmsg_add_u64(b, "global_last_response_ms",
+                    ar->global_last_response_us > 0 &&
+                    t_now > ar->global_last_response_us
+                    ? (uint64_t)((t_now - ar->global_last_response_us) / 1000)
+                    : 0);
+    blobmsg_add_u32(b, "reflector_replacements",
+                    ar->reflector_replacements);
     blobmsg_add_u64(b, "uptime_s", (uint64_t)(uptime_s > 0 ? uptime_s : 0));
     blobmsg_add_string(b, "error", ar->last_error);
     blobmsg_add_string(b, "ping_type",
@@ -2084,6 +2128,7 @@ static int replace_reflector(autorate_t *ar, int p, int64_t t_now_us,
 
     syslog(LOG_INFO, "reflector %s %s, replaced by %s",
            r->addr, why, ar->cfg.reflectors[fresh]);
+    ar->reflector_replacements++;
     assign_reflector(ar, p, fresh, t_now_us);
     return 1;
 }
