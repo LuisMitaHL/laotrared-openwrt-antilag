@@ -29,6 +29,7 @@
 
 #define _GNU_SOURCE
 #include <stdio.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -67,6 +68,7 @@
 #define STATE_RUNNING 0
 #define STATE_IDLE    1
 #define STATE_STALL   2
+#define STATE_WAITING 3
 
 /* Hard cap on the misbehaving-detection window (offences[] array size). */
 #define MAX_OFFENCE_WINDOW 64
@@ -227,10 +229,16 @@ typedef struct {
     /* Track whether setup succeeded (for teardown) */
     int dl_setup_done;
     int ul_setup_done;
+    int created_ifb;          /* 1 when this daemon created dl_if (IFB) */
+    char last_error[192];     /* last lifecycle error, for status JSON */
 
     /* Feature: interface up/down recovery (if_up_check_interval_us) */
     struct uloop_timeout if_up_timer;
-    int                  link_up;        /* 1 = WAN interface is currently up */
+    struct uloop_timeout startup_timer;
+    struct uloop_fd      link_ufd;
+    int                  link_fd;
+    int                  link_up;
+    int                  startup_done;        /* 1 = WAN interface is currently up */
     int                  stall_fresh;    /* 1 = a ping reply was seen since the
                                           * current stall began */
 
@@ -292,7 +300,9 @@ static void state_path_for(const char *section, char *out, size_t n)
     snprintf(out, n, "/var/run/antilag-%s.state", section);
 }
 
-static void write_state_file(const cake_config_t *c)
+static void write_state_file(const cake_config_t *c,
+                             int dl_active, int ul_active,
+                             int created_ifb)
 {
     char path[96];
     state_path_for(c->instance_id, path, sizeof(path));
@@ -300,7 +310,9 @@ static void write_state_file(const cake_config_t *c)
     FILE *f = fopen(path, "w");
     if (!f)
         return;
-    fprintf(f, "dl_if=%s\nul_if=%s\n", c->dl_if, c->ul_if);
+    fprintf(f, "dl_if=%s\nul_if=%s\ndl_active=%d\nul_active=%d\ncreated_ifb=%d\n",
+            c->dl_if, c->ul_if, dl_active ? 1 : 0, ul_active ? 1 : 0,
+            created_ifb ? 1 : 0);
     fclose(f);
 }
 
@@ -310,10 +322,16 @@ static void write_state_file(const cake_config_t *c)
  */
 static int read_state_file(const char *section,
                            char *dl_if, size_t dl_n,
-                           char *ul_if, size_t ul_n)
+                           char *ul_if, size_t ul_n,
+                           int *dl_active, int *ul_active,
+                           int *created_ifb)
 {
     char path[96];
     state_path_for(section, path, sizeof(path));
+
+    *dl_active = 1;
+    *ul_active = 1;
+    *created_ifb = 1;  /* backwards-compatible with old state files */
 
     FILE *f = fopen(path, "r");
     if (!f)
@@ -333,6 +351,12 @@ static int read_state_file(const char *section,
             for (char *p = ul_if; *p; p++)
                 if (*p == '\n' || *p == '\r' || *p == ' ' || *p == '\t') { *p = '\0'; break; }
             got++;
+        } else if (strncmp(line, "dl_active=", 10) == 0) {
+            *dl_active = atoi(line + 10) ? 1 : 0;
+        } else if (strncmp(line, "ul_active=", 10) == 0) {
+            *ul_active = atoi(line + 10) ? 1 : 0;
+        } else if (strncmp(line, "created_ifb=", 12) == 0) {
+            *created_ifb = atoi(line + 12) ? 1 : 0;
         }
     }
     fclose(f);
@@ -362,6 +386,7 @@ static const char *state_str(int s)
     switch (s) {
         case STATE_IDLE:  return "idle";
         case STATE_STALL: return "stall";
+        case STATE_WAITING: return "waiting";
         default:          return "running";
     }
 }
@@ -410,6 +435,29 @@ static void fprint_qdisc_stats(FILE *f, const char *key,
     }
 
     fprintf(f, "    ]\n  }");
+}
+
+static void fprint_json_string(FILE *f, const char *s)
+{
+    fputc('"', f);
+    for (; s && *s; s++) {
+        unsigned char c = (unsigned char)*s;
+        if (c == '"' || c == '\\') {
+            fputc('\\', f);
+            fputc(c, f);
+        } else if (c == '\n') {
+            fputs("\\n", f);
+        } else if (c == '\r') {
+            fputs("\\r", f);
+        } else if (c == '\t') {
+            fputs("\\t", f);
+        } else if (c < 0x20) {
+            fprintf(f, "\\u%04x", c);
+        } else {
+            fputc(c, f);
+        }
+    }
+    fputc('"', f);
 }
 
 static void write_status_file(autorate_t *ar)
@@ -488,7 +536,7 @@ static void write_status_file(autorate_t *ar)
         "  \"avg_owd_dl_ms10\": %ld,\n"
         "  \"avg_owd_ul_ms10\": %ld,\n"
         "  \"active_reflectors\": %d,\n"
-        "  \"uptime_s\": %lld",
+        "  \"uptime_s\": %lld,\n",
         ar->cfg.instance_id,
         state_str(ar->main_state),
         ar->link_up,
@@ -507,6 +555,9 @@ static void write_status_file(autorate_t *ar)
         ar->no_active_reflectors,
         (long long)uptime_s
     );
+    fprintf(f, "  \"error\": ");
+    fprint_json_string(f, ar->last_error);
+    fprintf(f, "\n");
 
     if (have_dl)
         fprint_qdisc_stats(f, "cake_dl", &dl_stats);
@@ -626,6 +677,24 @@ static cake_qdisc_opts_t make_ul_opts(const cake_config_t *c)
 /*  CAKE setup / teardown                                         */
 /* ────────────────────────────────────────────────────────────── */
 
+static void ar_clear_error(autorate_t *ar)
+{
+    ar->last_error[0] = '\0';
+}
+
+static void ar_set_error(autorate_t *ar, const char *fmt, ...)
+{
+    char buf[sizeof(ar->last_error)];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    if (strcmp(buf, ar->last_error) != 0) {
+        snprintf(ar->last_error, sizeof(ar->last_error), "%s", buf);
+        syslog(LOG_WARNING, "instance '%s': %s", ar->cfg.instance_id, buf);
+    }
+}
+
 /*
  * cake_setup – create the full DL + UL CAKE plumbing.
  *
@@ -633,56 +702,89 @@ static cake_qdisc_opts_t make_ul_opts(const cake_config_t *c)
  *     match-all mirred redirect filter WAN→IFB.
  * UL: CAKE root qdisc attached to WAN.
  *
- * Sets ar->dl_setup_done / ul_setup_done so teardown knows what to undo.
+ * Sets ar->dl_setup_done / ul_setup_done / created_ifb so teardown can
+ * undo exactly what was actually installed.
  */
 static int cake_setup(autorate_t *ar)
 {
     cake_config_t *c = &ar->cfg;
+    int need_dl = c->adjust_dl_shaper_rate && c->dl_if[0];
+    int need_ul = c->adjust_ul_shaper_rate && c->ul_if[0];
+    int ok_dl = 0, ok_ul = 0;
 
-    if (c->adjust_dl_shaper_rate && c->dl_if[0]) {
+    ar->dl_setup_done = 0;
+    ar->ul_setup_done = 0;
+    ar->created_ifb = 0;
+    ar_clear_error(ar);
+
+    if (!c->ul_if[0]) {
+        ar_set_error(ar, "no WAN interface configured (ul_if)");
+        return -1;
+    }
+    if (!if_nametoindex(c->ul_if)) {
+        ar_set_error(ar, "WAN interface '%s' is not present", c->ul_if);
+        return -1;
+    }
+
+    if (need_dl) {
         cake_qdisc_opts_t dl_opts = make_dl_opts(c);
         if (tc_dl_setup(ar->tc_nl,
                         c->ul_if,          /* WAN interface */
                         c->dl_if,          /* IFB interface */
                         ar->shaper_rate_kbps[DIR_DL],
-                        &dl_opts) < 0) {
-            syslog(LOG_ERR, "cake_setup: DL path failed: %m");
+                        &dl_opts,
+                        &ar->created_ifb) < 0) {
+            ar_set_error(ar, "DL setup on %s (ifb %s) failed: %s",
+                         c->ul_if, c->dl_if, tc_nl_last_error(ar->tc_nl));
             return -1;
         }
+        ok_dl = 1;
         ar->dl_setup_done = 1;
         ar->last_shaper_rate_kbps[DIR_DL] = ar->shaper_rate_kbps[DIR_DL];
     }
 
-    if (c->adjust_ul_shaper_rate && c->ul_if[0]) {
+    if (need_ul) {
         cake_qdisc_opts_t ul_opts = make_ul_opts(c);
         if (tc_ul_setup(ar->tc_nl,
                         c->ul_if,
                         ar->shaper_rate_kbps[DIR_UL],
                         &ul_opts) < 0) {
-            syslog(LOG_WARNING,
-                   "cake_setup: UL path deferred (will retry): %m");
+            ar_set_error(ar, "UL setup on %s failed: %s",
+                         c->ul_if, tc_nl_last_error(ar->tc_nl));
         } else {
+            ok_ul = 1;
             ar->ul_setup_done = 1;
             ar->last_shaper_rate_kbps[DIR_UL] = ar->shaper_rate_kbps[DIR_UL];
         }
     }
 
+    if ((need_dl || need_ul) && !ok_dl && !ok_ul) {
+        if (ar->dl_setup_done) {
+            tc_dl_teardown(ar->tc_nl, c->ul_if, c->dl_if, ar->created_ifb);
+            ar->dl_setup_done = 0;
+            ar->created_ifb = 0;
+        }
+        return -1;
+    }
+    if (ok_ul || (ok_dl && !need_ul))
+        ar_clear_error(ar);
     return 0;
 }
 
 /*
  * cake_teardown – remove all CAKE TC objects created by cake_setup().
  *
- * Called on graceful shutdown.  Leaves interfaces in a clean state
- * without any rate limiting.
+ * Only deletes the IFB when this daemon created it; a user-managed IFB
+ * keeps its link and only our root CAKE qdisc is removed.
  */
 static void cake_teardown(autorate_t *ar)
 {
     cake_config_t *c = &ar->cfg;
 
     if (ar->dl_setup_done) {
-        tc_dl_teardown(ar->tc_nl, c->ul_if, c->dl_if);
+        tc_dl_teardown(ar->tc_nl, c->ul_if, c->dl_if, ar->created_ifb);
         ar->dl_setup_done = 0;
+        ar->created_ifb = 0;
     }
 
     if (ar->ul_setup_done) {
@@ -716,6 +818,7 @@ static int instance_stop(const char *section)
     char ul_if[MAX_IF_NAME] = "";
     char path[96];
     int  have = 0;
+    int  dl_active = 1, ul_active = 1, created_ifb = 1;
 
     if (!instance_id_valid(section)) {
         syslog(LOG_ERR, "stop: invalid section name '%s'", section);
@@ -728,7 +831,8 @@ static int instance_stop(const char *section)
         have = 1;
     }
     if (read_state_file(section, dl_if, sizeof(dl_if),
-                        ul_if, sizeof(ul_if)) == 0)
+                        ul_if, sizeof(ul_if),
+                        &dl_active, &ul_active, &created_ifb) == 0)
         have = 1;
 
     if (have && ul_if[0]) {
@@ -736,9 +840,10 @@ static int instance_stop(const char *section)
         if (!nl) {
             syslog(LOG_ERR, "stop: netlink open failed: %m");
         } else {
-            if (dl_if[0])
-                tc_dl_teardown(nl, ul_if, dl_if);
-            tc_ul_teardown(nl, ul_if);
+            if (dl_active && dl_if[0])
+                tc_dl_teardown(nl, ul_if, dl_if, created_ifb);
+            if (ul_active)
+                tc_ul_teardown(nl, ul_if);
             tc_nl_close(nl);
         }
     }
@@ -763,6 +868,7 @@ static int static_apply(const char *section)
     tc_nl_ctx_t  *nl;
     int           dl_done = 0;
     int           ul_done = 0;
+    int           created_ifb = 0;
 
     if (!instance_id_valid(section)) {
         syslog(LOG_ERR, "apply: invalid section name '%s'", section);
@@ -795,7 +901,7 @@ static int static_apply(const char *section)
     if (c.dl_if[0]) {
         cake_qdisc_opts_t o = make_dl_opts(&c);
         if (tc_dl_setup(nl, c.ul_if, c.dl_if,
-                        c.base_dl_shaper_rate_kbps, &o) < 0)
+                        c.base_dl_shaper_rate_kbps, &o, &created_ifb) < 0)
             syslog(LOG_ERR, "apply: DL setup failed on %s (ifb %s): %m",
                    c.ul_if, c.dl_if);
         else
@@ -819,7 +925,7 @@ static int static_apply(const char *section)
         return 1;
     }
 
-    write_state_file(&c);
+    write_state_file(&c, dl_done, ul_done, created_ifb);
     write_static_status(&c, dl_done, ul_done);
 
     syslog(LOG_INFO,
@@ -2055,19 +2161,161 @@ static int uplink_has_carrier(const char *ifname)
     return 1;
 }
 
+static int link_is_available(const autorate_t *ar)
+{
+    if (!if_nametoindex(ar->cfg.ul_if))
+        return 0;
+    return uplink_has_carrier(ar->cfg.ul_if) ? 1 : 0;
+}
+
+static void cancel_control_timers(autorate_t *ar)
+{
+    uloop_timeout_cancel(&ar->rate_timer);
+    uloop_timeout_cancel(&ar->health_timer);
+}
+
+static void arm_control_timers(autorate_t *ar)
+{
+    const cake_config_t *c = &ar->cfg;
+    int64_t interval = ar->monitor_interval_us > 0
+        ? ar->monitor_interval_us
+        : c->monitor_achieved_rates_interval_us;
+    if (interval < 1)
+        interval = 1;
+
+    ar->rate_timer.cb = rate_timer_cb;
+    ar->t_next_rate_us = now_us() + interval;
+    int ms = (int)((interval + 999) / 1000);
+    if (ms < 1) ms = 1;
+    uloop_timeout_set(&ar->rate_timer, ms);
+
+    ar->health_timer.cb = health_timer_cb;
+    int hms = (int)(c->reflector_health_check_interval_us / 1000);
+    if (hms < 1) hms = 1;
+    uloop_timeout_set(&ar->health_timer, hms);
+}
+
+static void reset_link_metrics(autorate_t *ar)
+{
+    const cake_config_t *c = &ar->cfg;
+    int bdw = c->bufferbloat_detection_window;
+
+    memset(ar->dl_delays,        0, (size_t)bdw * sizeof(*ar->dl_delays));
+    memset(ar->ul_delays,        0, (size_t)bdw * sizeof(*ar->ul_delays));
+    memset(ar->dl_owd_deltas_us, 0, (size_t)bdw * sizeof(*ar->dl_owd_deltas_us));
+    memset(ar->ul_owd_deltas_us, 0, (size_t)bdw * sizeof(*ar->ul_owd_deltas_us));
+    ar->main_state             = STATE_RUNNING;
+    ar->stall_fresh            = 0;
+    ar->global_timeout         = 0;
+    ar->sustained_idle         = 0;
+    ar->t_sustained_idle_us    = 0;
+    ar->delays_idx             = 0;
+    ar->delays_fill            = 0;
+    ar->sum_dl_delays          = 0;
+    ar->sum_ul_delays          = 0;
+    ar->sum_dl_owd_deltas_us   = 0;
+    ar->sum_ul_owd_deltas_us   = 0;
+    ar->avg_owd_delta_us[DIR_DL] = 0;
+    ar->avg_owd_delta_us[DIR_UL] = 0;
+    ar->global_last_response_us = 0;
+
+    for (int i = 0; i < ar->no_active_reflectors; i++) {
+        reflector_t *r = &ar->reflectors[i];
+        r->baseline_valid       = 0;
+        r->dl_owd_baseline_us   = 0;
+        r->ul_owd_baseline_us   = 0;
+        r->dl_owd_delta_ewma_us = 0;
+        r->ul_owd_delta_ewma_us = 0;
+        r->last_response_us     = 0;
+        memset(r->offences, 0, sizeof(r->offences));
+        r->sum_offences = 0;
+        r->offences_idx = 0;
+    }
+    for (int i = 0; i < ar->pool_n; i++)
+        ar->retained[i].valid = 0;
+    int64_t now = now_us();
+    ar->t_last_replacement_us = now;
+    ar->t_last_comparison_us  = now;
+}
+
+static void enter_running(autorate_t *ar, int fresh_link)
+{
+    ar->link_up = 1;
+    ar->main_state = STATE_RUNNING;
+
+    if (fresh_link)
+        reset_link_metrics(ar);
+
+    compute_max_wire_bits(ar);
+    update_compensation(ar);
+
+    if (ar->icmp_sock < 0 && start_pinger(ar) < 0)
+        ar_set_error(ar, "failed to start integrated pinger: %m");
+
+    arm_control_timers(ar);
+}
+
+static void leave_running(autorate_t *ar, const char *reason)
+{
+    cancel_control_timers(ar);
+    stop_pinger(ar);
+    cake_teardown(ar);
+    ar->link_up = 0;
+    ar->main_state = STATE_WAITING;
+    ar->shaper_rate_kbps[DIR_DL] = ar->cfg.base_dl_shaper_rate_kbps;
+    ar->shaper_rate_kbps[DIR_UL] = ar->cfg.base_ul_shaper_rate_kbps;
+    if (reason)
+        ar_set_error(ar, "%s", reason);
+    write_status_file(ar);
+}
+
 /*
- * if_up_timer_cb – polls the WAN interface state every
- * if_up_check_interval_us microseconds.
- *
- * "Down" means the interface is gone OR its carrier is gone.  On PPPoE/DHCP
- * reconnects the WAN interface disappears and reappears; on a plain cable
- * pull it stays put with no carrier.  While it is down we pause pinging,
- * stall/reflector bookkeeping and rate adjustments so the daemon does not
- * burn through all spare reflectors or drive rates to their minimums on a
- * link that is simply renegotiating.
- *
- * When the interface is back with carrier we re-run cake_setup() to
- * recreate the CAKE qdiscs and restart the pinger from scratch.
+ * try_start – attempt CAKE setup while the WAN is available.
+ * Returns 0 when at least one needed path is running, -1 otherwise.
+ */
+static int try_start(autorate_t *ar)
+{
+    const cake_config_t *c = &ar->cfg;
+
+    if (!link_is_available(ar)) {
+        char msg[sizeof(ar->last_error)];
+        snprintf(msg, sizeof(msg), "waiting for WAN interface '%s' (%s)",
+                 c->ul_if,
+                 if_nametoindex(c->ul_if) ? "no carrier" : "not present");
+        ar_set_error(ar, "%s", msg);
+        ar->main_state = STATE_WAITING;
+        ar->link_up = 0;
+        write_status_file(ar);
+        return -1;
+    }
+
+    if (cake_setup(ar) < 0) {
+        ar->main_state = STATE_WAITING;
+        ar->link_up = 0;
+        write_status_file(ar);
+        return -1;
+    }
+
+    enter_running(ar, 1);
+    return 0;
+}
+
+static void arm_if_up_timer(autorate_t *ar)
+{
+    int ms;
+    if (ar->main_state == STATE_WAITING)
+        ms = 1000;
+    else
+        ms = (int)(ar->cfg.if_up_check_interval_us / 1000);
+    if (ms < 1000)
+        ms = 1000;
+    uloop_timeout_set(&ar->if_up_timer, ms);
+}
+
+/*
+ * if_up_timer_cb – polls the WAN interface state and verifies qdisc
+ * topology.  WAITING mode retries every second; running mode uses
+ * if_up_check_interval_us.  Link-monitor events call this early.
  */
 static void if_up_timer_cb(struct uloop_timeout *t)
 {
@@ -2075,99 +2323,118 @@ static void if_up_timer_cb(struct uloop_timeout *t)
     cake_config_t *c  = &ar->cfg;
 
     int iface_present = (if_nametoindex(c->ul_if) != 0);
-
     if (iface_present && !uplink_has_carrier(c->ul_if))
         iface_present = 0;
 
-    if (!iface_present && ar->link_up) {
-        /* Interface just disappeared or lost carrier */
-        ar->link_up = 0;
-        syslog(LOG_WARNING,
-               "WAN interface '%s' %s – pausing rate control",
-               c->ul_if,
-               if_nametoindex(c->ul_if) ? "lost carrier" : "disappeared");
-
-        /* Stop pinger so we don't flood with unanswerable pings */
-        stop_pinger(ar);
-
-        /* Tear down CAKE qdiscs; they will be recreated on recovery */
-        cake_teardown(ar);
-
-        /* Reset shaper rates to base so we start fresh on reconnect */
-        ar->shaper_rate_kbps[DIR_DL] = c->base_dl_shaper_rate_kbps;
-        ar->shaper_rate_kbps[DIR_UL] = c->base_ul_shaper_rate_kbps;
-
-    } else if (iface_present && !ar->link_up) {
-        /* Interface just came back up */
-        syslog(LOG_INFO,
-               "WAN interface '%s' reappeared – resuming rate control",
-               c->ul_if);
-
-        if (cake_setup(ar) < 0) {
-            syslog(LOG_ERR,
-                   "if_up: CAKE re-setup failed on '%s', will retry",
-                   c->ul_if);
-            /* Don't flip link_up; retry next interval */
+    if (!iface_present) {
+        if (ar->link_up) {
+            char msg[128];
+            syslog(LOG_WARNING,
+                   "WAN interface '%s' %s – pausing rate control",
+                   c->ul_if,
+                   if_nametoindex(c->ul_if) ? "lost carrier" : "disappeared");
+            snprintf(msg, sizeof(msg), "WAN interface '%s' %s",
+                     c->ul_if,
+                     if_nametoindex(c->ul_if) ? "has no carrier" : "is not present");
+            leave_running(ar, msg);
         } else {
-            ar->link_up = 1;
-
-            /* Reset OWD state so the new link gets a fresh baseline */
-            int bdw = c->bufferbloat_detection_window;
-            memset(ar->dl_delays,        0, (size_t)bdw * sizeof(*ar->dl_delays));
-            memset(ar->ul_delays,        0, (size_t)bdw * sizeof(*ar->ul_delays));
-            memset(ar->dl_owd_deltas_us, 0, (size_t)bdw * sizeof(*ar->dl_owd_deltas_us));
-            memset(ar->ul_owd_deltas_us, 0, (size_t)bdw * sizeof(*ar->ul_owd_deltas_us));
-            ar->main_state             = STATE_RUNNING;
-            ar->stall_fresh            = 0;
-            ar->global_timeout         = 0;
-            ar->sustained_idle         = 0;
-            ar->t_sustained_idle_us    = 0;
-            ar->delays_idx             = 0;
-            ar->delays_fill            = 0;
-            ar->sum_dl_delays          = 0;
-            ar->sum_ul_delays          = 0;
-            ar->sum_dl_owd_deltas_us   = 0;
-            ar->sum_ul_owd_deltas_us   = 0;
-            ar->global_last_response_us = 0;
-
-            for (int i = 0; i < ar->no_active_reflectors; i++) {
-                reflector_t *r = &ar->reflectors[i];
-                r->baseline_valid       = 0;
-                r->dl_owd_baseline_us   = 0;
-                r->ul_owd_baseline_us   = 0;
-                r->dl_owd_delta_ewma_us = 0;
-                r->ul_owd_delta_ewma_us = 0;
-                r->last_response_us     = 0;
-                memset(r->offences, 0, sizeof(r->offences));
-                r->sum_offences = 0;
-                r->offences_idx = 0;
+            char msg[128];
+            snprintf(msg, sizeof(msg), "waiting for WAN interface '%s' (%s)",
+                     c->ul_if,
+                     if_nametoindex(c->ul_if) ? "no carrier" : "not present");
+            ar_set_error(ar, "%s", msg);
+            ar->main_state = STATE_WAITING;
+            write_status_file(ar);
+        }
+    } else if (!ar->link_up) {
+        syslog(LOG_INFO,
+               "WAN interface '%s' available – starting rate control",
+               c->ul_if);
+        if (try_start(ar) == 0)
+            syslog(LOG_INFO,
+                   "started instance '%s' dl=%s ul=%s ping_type=%s ping_bind=%s",
+                   c->instance_id, c->dl_if, c->ul_if,
+                   c->ping_type == 1 ? "ICMP-timestamp(13)" : "ICMP-echo(8)",
+                   c->ping_bind_if[0] ? c->ping_bind_if : "(unbound)");
+    } else {
+        /* Deferred UL path retry (e.g. CAKE kmod loaded late). */
+        if (!ar->ul_setup_done && c->adjust_ul_shaper_rate && c->ul_if[0]) {
+            cake_qdisc_opts_t ul_opts = make_ul_opts(c);
+            if (tc_ul_setup(ar->tc_nl, c->ul_if,
+                            ar->shaper_rate_kbps[DIR_UL], &ul_opts) == 0) {
+                ar->ul_setup_done = 1;
+                ar->last_shaper_rate_kbps[DIR_UL] = ar->shaper_rate_kbps[DIR_UL];
+                syslog(LOG_INFO, "if_up: UL path ready on '%s'", c->ul_if);
+                if (ar->dl_setup_done || !(c->adjust_dl_shaper_rate && c->dl_if[0]))
+                    ar_clear_error(ar);
             }
-            for (int i = 0; i < ar->pool_n; i++)
-                ar->retained[i].valid = 0;
-            ar->t_last_replacement_us = now_us();
-            ar->t_last_comparison_us  = now_us();
-
-            compute_max_wire_bits(ar);
-            update_compensation(ar);
-
-            if (start_pinger(ar) < 0)
-                syslog(LOG_ERR, "if_up: failed to restart pinger: %m");
         }
 
-    } else if (iface_present && ar->link_up && !ar->ul_setup_done &&
-               c->adjust_ul_shaper_rate && c->ul_if[0]) {
-        cake_qdisc_opts_t ul_opts = make_ul_opts(c);
-        if (tc_ul_setup(ar->tc_nl, c->ul_if,
-                        ar->shaper_rate_kbps[DIR_UL], &ul_opts) == 0) {
-            ar->ul_setup_done = 1;
-            ar->last_shaper_rate_kbps[DIR_UL] = ar->shaper_rate_kbps[DIR_UL];
-            syslog(LOG_INFO, "if_up: UL path ready on '%s'", c->ul_if);
+        /* Self-heal: detect external deletion of our CAKE topology. */
+        int check_dl = ar->dl_setup_done;
+        int check_ul = ar->ul_setup_done;
+        if (check_dl || check_ul) {
+            int v = tc_verify(ar->tc_nl, c->ul_if, c->dl_if,
+                              check_ul, check_dl);
+            if (v == 0) {
+                ar_set_error(ar, "CAKE topology changed: %s",
+                             tc_nl_last_error(ar->tc_nl));
+                cancel_control_timers(ar);
+                stop_pinger(ar);
+                cake_teardown(ar);
+                ar->shaper_rate_kbps[DIR_DL] = c->base_dl_shaper_rate_kbps;
+                ar->shaper_rate_kbps[DIR_UL] = c->base_ul_shaper_rate_kbps;
+                if (try_start(ar) == 0)
+                    syslog(LOG_INFO, "recreated CAKE topology on '%s'", c->ul_if);
+            } else if (v < 0 && errno == ENODEV) {
+                leave_running(ar, "WAN or IFB interface disappeared");
+            }
         }
     }
 
-    int interval_ms = (int)(c->if_up_check_interval_us / 1000);
-    if (interval_ms < 1000) interval_ms = 1000;  /* minimum 1 s */
-    uloop_timeout_set(t, interval_ms);
+    arm_if_up_timer(ar);
+}
+
+static void startup_timer_cb(struct uloop_timeout *t)
+{
+    autorate_t *ar = container_of(t, autorate_t, startup_timer);
+    const cake_config_t *c = &ar->cfg;
+
+    ar->startup_done = 1;
+
+    if (!link_is_available(ar)) {
+        if (!ar->last_error[0])
+            ar_set_error(ar, "waiting for WAN interface '%s' (%s)",
+                         c->ul_if,
+                         if_nametoindex(c->ul_if) ? "no carrier" : "not present");
+        ar->main_state = STATE_WAITING;
+        ar->link_up = 0;
+        write_status_file(ar);
+        syslog(LOG_INFO, "instance '%s' waiting for WAN '%s'",
+               ar->cfg.instance_id, c->ul_if);
+    } else if (try_start(ar) == 0) {
+        syslog(LOG_INFO,
+               "started instance '%s' dl=%s ul=%s ping_type=%s ping_bind=%s",
+               c->instance_id, c->dl_if, c->ul_if,
+               c->ping_type == 1 ? "ICMP-timestamp(13)" : "ICMP-echo(8)",
+               c->ping_bind_if[0] ? c->ping_bind_if : "(unbound)");
+    } else {
+        syslog(LOG_WARNING, "instance '%s' startup deferred: %s",
+               c->instance_id, ar->last_error);
+    }
+
+    arm_if_up_timer(ar);
+}
+
+static void link_event_cb(struct uloop_fd *u, unsigned int events)
+{
+    (void)events;
+    autorate_t *ar = container_of(u, autorate_t, link_ufd);
+    if (!tc_link_monitor_drain(ar->link_fd))
+        return;
+    if (!ar->startup_done)
+        return;
+    if_up_timer_cb(&ar->if_up_timer);
 }
 
 /* ────────────────────────────────────────────────────────────── */
@@ -2180,6 +2447,8 @@ static int daemon_run(const char *section)
     ar.icmp_sock  = -1;
     ar.rm.rx_fd   = -1;
     ar.rm.tx_fd   = -1;
+    ar.link_fd    = -1;
+    ar.main_state = STATE_WAITING;
 
     /* ── Load configuration ──────────────────────────────────── */
     if (config_load(section, &ar.cfg) < 0) {
@@ -2241,9 +2510,8 @@ static int daemon_run(const char *section)
     /* Initial shaper rates */
     ar.shaper_rate_kbps[DIR_DL] = ar.cfg.base_dl_shaper_rate_kbps;
     ar.shaper_rate_kbps[DIR_UL] = ar.cfg.base_ul_shaper_rate_kbps;
-    ar.link_up = 1;  /* assume up at start; if_up_timer will correct if wrong */
 
-    /* Status file for LuCI – written every rate-monitor tick */
+    /* Status file for LuCI */
     ar.t_started_us = now_us();
     ar.t_last_replacement_us = ar.t_started_us;
     ar.t_last_comparison_us  = ar.t_started_us;
@@ -2255,23 +2523,15 @@ static int daemon_run(const char *section)
     ar.tc_nl = tc_nl_open();
     if (!ar.tc_nl) {
         syslog(LOG_ERR, "tc_netlink: failed to open netlink socket");
-        goto err_free_windows;
+        free(ar.dl_delays);
+        free(ar.ul_delays);
+        free(ar.dl_owd_deltas_us);
+        free(ar.ul_owd_deltas_us);
+        return 1;
     }
 
-    /* ── Create CAKE qdiscs (replaces SQM script) ────────────── */
-    if (cake_setup(&ar) < 0) {
-        syslog(LOG_ERR, "CAKE setup failed – check interface names and permissions");
-        goto err_teardown;  /* runs cake_teardown() to clean up partial DL setup */
-    }
-
-    /* ── Startup wait ────────────────────────────────────────── */
-    if (ar.cfg.startup_wait_us > 0)
-        usleep((unsigned int)ar.cfg.startup_wait_us);
-
-    /* ── Initialise rate monitor ─────────────────────────────── */
+    /* ── Initialise rate monitor and compensation ────────────── */
     rate_monitor_init(&ar.rm, ar.cfg.dl_if, ar.cfg.ul_if);
-
-    /* Packet-size compensation and monitor interval */
     compute_max_wire_bits(&ar);
     update_compensation(&ar);
 
@@ -2280,32 +2540,30 @@ static int daemon_run(const char *section)
     signal(SIGINT,  handle_signal);
     signal(SIGTERM, handle_signal);
 
-    if (start_pinger(&ar) < 0) {
-        syslog(LOG_ERR, "failed to start integrated pinger (raw ICMP)");
-        goto err_teardown;
+    ar.if_up_timer.cb = if_up_timer_cb;
+    ar.startup_timer.cb = startup_timer_cb;
+
+    ar.link_fd = tc_link_monitor_open();
+    if (ar.link_fd >= 0) {
+        ar.link_ufd.fd = ar.link_fd;
+        ar.link_ufd.cb = link_event_cb;
+        if (uloop_fd_add(&ar.link_ufd, ULOOP_READ) < 0) {
+            close(ar.link_fd);
+            ar.link_fd = -1;
+        }
     }
 
-    ar.rate_timer.cb = rate_timer_cb;
-    ar.t_next_rate_us = now_us() + ar.monitor_interval_us;
-    uloop_timeout_set(&ar.rate_timer,
-        (int)((ar.monitor_interval_us + 999) / 1000));
-
-    ar.health_timer.cb = health_timer_cb;
-    uloop_timeout_set(&ar.health_timer,
-        (int)(ar.cfg.reflector_health_check_interval_us / 1000));
-
-    /* Feature: interface recovery – only arm if interval is configured */
-    if (ar.cfg.if_up_check_interval_us > 0) {
-        ar.if_up_timer.cb = if_up_timer_cb;
-        int if_up_ms = (int)(ar.cfg.if_up_check_interval_us / 1000);
-        if (if_up_ms < 1000) if_up_ms = 1000;
-        uloop_timeout_set(&ar.if_up_timer, if_up_ms);
+    /*
+     * Startup wait is non-blocking: the event loop runs (and can react
+     * to WAN/link events) while the timer elapses.
+     */
+    if (ar.cfg.startup_wait_us > 0) {
+        int ms = (int)((ar.cfg.startup_wait_us + 999) / 1000);
+        if (ms < 1) ms = 1;
+        uloop_timeout_set(&ar.startup_timer, ms);
+    } else {
+        startup_timer_cb(&ar.startup_timer);
     }
-
-    syslog(LOG_INFO, "started instance '%s' dl=%s ul=%s ping_type=%s ping_bind=%s",
-           section, ar.cfg.dl_if, ar.cfg.ul_if,
-           ar.cfg.ping_type == 1 ? "ICMP-timestamp(13)" : "ICMP-echo(8)",
-           ar.cfg.ping_bind_if[0] ? ar.cfg.ping_bind_if : "(unbound)");
 
     uloop_run();
     uloop_done();
@@ -2313,28 +2571,24 @@ static int daemon_run(const char *section)
     /* ── Graceful shutdown ───────────────────────────────────── */
     syslog(LOG_INFO, "shutting down instance '%s'", section);
 
-    uloop_timeout_cancel(&ar.rate_timer);
-    uloop_timeout_cancel(&ar.health_timer);
+    uloop_timeout_cancel(&ar.startup_timer);
     uloop_timeout_cancel(&ar.if_up_timer);
+    cancel_control_timers(&ar);
     stop_pinger(&ar);
+    cake_teardown(&ar);
+
+    if (ar.link_ufd.registered)
+        uloop_fd_delete(&ar.link_ufd);
+    if (ar.link_fd >= 0)
+        close(ar.link_fd);
 
     /* Remove status file so LuCI shows the service as stopped */
     unlink(ar.status_path);
 
-err_teardown:
-    /*
-     * Remove all CAKE TC objects we created.
-     * This leaves the interfaces clean (no rate limiting) after exit.
-     */
-    cake_teardown(&ar);
-
-err_tc_close:
     tc_nl_close(ar.tc_nl);
     ar.tc_nl = NULL;
-
     rate_monitor_cleanup(&ar.rm);
 
-err_free_windows:
     free(ar.dl_delays);
     free(ar.ul_delays);
     free(ar.dl_owd_deltas_us);
