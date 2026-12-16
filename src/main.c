@@ -53,6 +53,7 @@
 
 #include "config.h"
 #include "control.h"
+#include "records.h"
 #include "instance_lock.h"
 #include "rate_monitor.h"
 #include "tc_netlink.h"
@@ -231,6 +232,7 @@ typedef struct {
     int64_t  t_next_ping_us;
     int64_t  t_next_rate_us;
     int64_t  t_last_start_pinger_us;
+    int64_t  t_last_summary_us;
 
     /* Idle sleep and global response timeout */
     int     global_timeout;
@@ -1221,6 +1223,20 @@ static void set_shaper_rate(autorate_t *ar, int dir)
     }
 
     ar->last_shaper_rate_kbps[dir] = rate;
+
+    if (ar->cfg.log_records) {
+        char buf[256];
+        records_shaper_t rec = {
+            .ts_ms = records_now_ms(),
+            .dir = dir,
+            .iface = iface,
+            .old_kbps = old_rate,
+            .new_kbps = rate,
+            .load = load_str(ar->load_condition[dir]),
+        };
+        if (records_format_shaper(buf, sizeof(buf), &rec) > 0)
+            records_emit(1, buf);
+    }
 }
 
 static void update_compensation(autorate_t *ar);
@@ -1538,6 +1554,8 @@ static void process_owd(autorate_t *ar,
     uint32_t high_thr_ul = (uint32_t)((uint64_t)ar->shaper_rate_kbps[DIR_UL]
                                       * (uint64_t)c->high_load_thr / 1000000ULL);
 
+    int old_load[2] = { ar->load_condition[DIR_DL], ar->load_condition[DIR_UL] };
+
     for (int d = 0; d < 2; d++) {
         uint32_t ach = ar->achieved_rate_kbps[d];
         uint32_t thr = (d == DIR_DL) ? high_thr_dl : high_thr_ul;
@@ -1549,6 +1567,42 @@ static void process_owd(autorate_t *ar,
             ar->load_condition[d] = LOAD_LOW;
         else
             ar->load_condition[d] = LOAD_IDLE;
+    }
+
+    if (c->log_records) {
+        char buf[256];
+        int64_t ts = records_now_ms();
+
+        for (int d = 0; d < 2; d++) {
+            if (ar->load_condition[d] != old_load[d]) {
+                records_load_t lrec = {
+                    .ts_ms = ts,
+                    .dir = d,
+                    .old_load = load_str(old_load[d]),
+                    .new_load = load_str(ar->load_condition[d]),
+                };
+                if (records_format_load(buf, sizeof(buf), &lrec) > 0)
+                    records_emit(1, buf);
+            }
+        }
+
+        for (int d = 0; d < 2; d++) {
+            int64_t owd_us = (d == DIR_DL) ? dl_owd_us : ul_owd_us;
+            int64_t delta_us = (d == DIR_DL) ? dl_delta : ul_delta;
+            int64_t comp_us = control_serialization_us(
+                ar->shaper_rate_kbps[d], ar->max_wire_bits[d]);
+            records_data_t drec = {
+                .ts_ms = ts,
+                .dir = d,
+                .reflector = r->addr,
+                .owd_ms = (double)owd_us / 1000.0,
+                .owd_delta_ms = (double)delta_us / 1000.0,
+                .comp_rtt_ms = (double)(owd_us + comp_us) / 1000.0,
+                .load = load_str(ar->load_condition[d]),
+            };
+            if (records_format_data(buf, sizeof(buf), &drec) > 0)
+                records_emit(1, buf);
+        }
     }
 
     r->last_response_us            = t_now_us;
@@ -2139,6 +2193,19 @@ static int replace_reflector(autorate_t *ar, int p, int64_t t_now_us,
     if (ar->pool_n <= n) {
         syslog(LOG_INFO, "reflector %s %s, but no spare reflectors",
                r->addr, why);
+        if (ar->cfg.log_records) {
+            char buf[256];
+            records_reflector_t rec = {
+                .ts_ms = records_now_ms(),
+                .reflector = r->addr,
+                .replacement = NULL,
+                .event = "unavailable",
+                .reason = why,
+                .spare = 0,
+            };
+            if (records_format_reflector(buf, sizeof(buf), &rec) > 0)
+                records_emit(1, buf);
+        }
         memset(r->offences, 0, sizeof(r->offences));
         r->sum_offences = 0;
         r->offences_idx = 0;
@@ -2162,6 +2229,19 @@ static int replace_reflector(autorate_t *ar, int p, int64_t t_now_us,
 
     syslog(LOG_INFO, "reflector %s %s, replaced by %s",
            r->addr, why, ar->cfg.reflectors[fresh]);
+    if (ar->cfg.log_records) {
+        char buf[256];
+        records_reflector_t rec = {
+            .ts_ms = records_now_ms(),
+            .reflector = r->addr,
+            .replacement = ar->cfg.reflectors[fresh],
+            .event = "replace",
+            .reason = why,
+            .spare = ar->pool_n - n,
+        };
+        if (records_format_reflector(buf, sizeof(buf), &rec) > 0)
+            records_emit(1, buf);
+    }
     ar->reflector_replacements++;
     assign_reflector(ar, p, fresh, t_now_us);
     return 1;
@@ -2436,6 +2516,36 @@ static void rate_timer_cb(struct uloop_timeout *t)
             ar->stall_fresh = 0;
             syslog(LOG_INFO, "connection recovered from stall");
         }
+    }
+
+    if (c->log_records && now - ar->t_last_summary_us >= 5000000LL) {
+        char buf[256];
+        int n = ar->no_active_reflectors;
+        int64_t sum_dl = 0, sum_ul = 0;
+        int baselines = 0;
+        for (int i = 0; i < n; i++) {
+            if (ar->reflectors[i].baseline_valid) {
+                sum_dl += ar->reflectors[i].dl_owd_baseline_us;
+                sum_ul += ar->reflectors[i].ul_owd_baseline_us;
+                baselines++;
+            }
+        }
+        int spare = ar->pool_n > n ? ar->pool_n - n : 0;
+        records_summary_t rec = {
+            .ts_ms = records_now_ms(),
+            .uptime_s = (now - ar->t_started_us) / 1000000LL,
+            .dl_kbps = ar->shaper_rate_kbps[DIR_DL],
+            .ul_kbps = ar->shaper_rate_kbps[DIR_UL],
+            .dl_owd_ms = baselines ? (double)sum_dl / baselines / 1000.0 : 0.0,
+            .ul_owd_ms = baselines ? (double)sum_ul / baselines / 1000.0 : 0.0,
+            .active = n,
+            .spare = spare,
+            .replacements = ar->reflector_replacements,
+            .state = state_str(ar->main_state),
+        };
+        if (records_format_summary(buf, sizeof(buf), &rec) > 0)
+            records_emit(1, buf);
+        ar->t_last_summary_us = now;
     }
 
     /* Update LuCI status file every rate-monitor tick */
@@ -2933,6 +3043,7 @@ static int daemon_run(const char *section)
 
     /* Status file for LuCI */
     ar.t_started_us = now_us();
+    ar.t_last_summary_us       = ar.t_started_us;
     ar.t_last_replacement_us = ar.t_started_us;
     ar.t_last_comparison_us  = ar.t_started_us;
 
