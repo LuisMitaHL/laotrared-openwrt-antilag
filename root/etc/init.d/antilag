@@ -29,6 +29,31 @@ validate_config() {
     [ "$validate_failed" -eq 0 ]
 }
 
+section_signature() {
+    {
+        echo "$1"
+        uci -q show "antilag.$1" 2>/dev/null
+    } | md5sum | awk '{print $1}'
+}
+
+collect_dynamic_signature() {
+    local cfg="$1"
+    local enabled mode
+
+    config_get_bool enabled "$cfg" enabled 0
+    [ "$enabled" -eq 1 ] || return 0
+    config_get mode "$cfg" mode dynamic
+    [ "$mode" = "dynamic" ] || return 0
+    DYNAMIC_SIGNATURE="${DYNAMIC_SIGNATURE}${cfg} $(section_signature "$cfg")
+"
+}
+
+dynamic_signature() {
+    DYNAMIC_SIGNATURE=""
+    config_foreach collect_dynamic_signature antilag
+    printf '%s' "$DYNAMIC_SIGNATURE" | md5sum | awk '{print $1}'
+}
+
 # start_instance – one UCI section.
 #
 # Dynamic instances run as a procd-managed daemon (one process per
@@ -44,8 +69,11 @@ start_instance() {
 
     config_get mode "$cfg" mode dynamic
     if [ "$mode" = "static" ]; then
-        "$PROG" apply "$cfg" || \
+        if "$PROG" apply "$cfg"; then
+            section_signature "$cfg" > "/var/run/antilag-$cfg.cfg.md5"
+        else
             logger -t antilag "failed to apply static instance '$cfg'"
+        fi
         return 0
     fi
 
@@ -83,18 +111,62 @@ stop_orphans() {
     done
 }
 
+apply_static_if_changed() {
+    local cfg="$1"
+    local enabled mode sig saved
+
+    config_get mode "$cfg" mode dynamic
+    [ "$mode" = "static" ] || return 0
+
+    config_get_bool enabled "$cfg" enabled 0
+    sig="$(section_signature "$cfg")"
+    saved="$(cat "/var/run/antilag-$cfg.cfg.md5" 2>/dev/null)"
+
+    if [ "$enabled" -eq 1 ]; then
+        if [ "$sig" != "$saved" ]; then
+            if "$PROG" apply "$cfg"; then
+                echo "$sig" > "/var/run/antilag-$cfg.cfg.md5"
+            else
+                logger -t antilag "failed to apply changed static instance '$cfg'"
+            fi
+        fi
+    elif [ -n "$saved" ]; then
+        "$PROG" stop "$cfg"
+        rm -f "/var/run/antilag-$cfg.cfg.md5"
+    fi
+}
+
+cleanup_removed_static() {
+    local f sid
+    for f in /var/run/antilag-*.cfg.md5; do
+        [ -e "$f" ] || continue
+        sid="${f##*/antilag-}"
+        sid="${sid%.cfg.md5}"
+        if ! uci -q show "antilag.$sid" >/dev/null 2>&1; then
+            "$PROG" stop "$sid"
+            rm -f "$f"
+        fi
+    done
+}
+
+clear_signatures() {
+    rm -f /var/run/antilag-dynamic.md5 /var/run/antilag-*.cfg.md5
+}
+
 start_service() {
     if ! validate_config; then
         logger -t antilag "config validation failed; not starting instances"
         return 1
     fi
     config_foreach start_instance antilag
+    dynamic_signature > /var/run/antilag-dynamic.md5
 }
 
 stop_service() {
     config_load antilag
     config_foreach stop_static_instance antilag
     stop_orphans
+    clear_signatures
     return 0
 }
 
@@ -108,15 +180,26 @@ restart() {
 }
 
 reload_service() {
-    # Use restart rather than stop+start.
-    #
-    # stop+start is unreliable here because procd only calls reload_service
-    # on services that are already registered (running).  When the user
-    # enables the service for the first time (enabled 0→1) there is no
-    # running instance, so stop is a no-op and procd may silently skip the
-    # subsequent start.  restart() validates and handles both the
-    # cold-start and the already-running cases correctly.
-    restart
+    local dyn_sig saved_dyn
+    if ! validate_config; then
+        logger -t antilag "config validation failed; keeping existing instances"
+        return 1
+    fi
+
+    # Static instances are independent and can be re-applied selectively.
+    config_foreach apply_static_if_changed antilag
+    cleanup_removed_static
+
+    # Dynamic instances share one procd service; restart them only when their
+    # configuration actually changed.  If the service was stopped there is no
+    # saved signature, so reload cold-starts it.
+    dyn_sig="$(dynamic_signature)"
+    saved_dyn="$(cat /var/run/antilag-dynamic.md5 2>/dev/null)"
+    if [ "$saved_dyn" != "$dyn_sig" ]; then
+        stop
+        start_service
+    fi
+    return 0
 }
 
 service_triggers() {
