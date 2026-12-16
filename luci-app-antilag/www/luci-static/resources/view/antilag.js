@@ -348,6 +348,29 @@ return view.extend({
          * CAKE Qdisc tab (modal)
          * ════════════════════════════════════════════════════ */
 
+        o = mopt('qdisc', form.ListValue, 'link_layer',
+            _('Link Layer Preset'),
+            _('Apply framing overhead, minimum packet unit and ATM/PTM cell ' +
+              'compensation matching your WAN link type. Choose ' +
+              '<strong>custom</strong> to use the explicit overhead, MPU and ' +
+              'cell compensation fields below.'));
+        o.default = 'custom';
+        o.value('custom',    _('custom – use the explicit fields below'));
+        o.value('raw',       _('raw – no overhead compensation'));
+        o.value('ethernet',  _('ethernet – 38 bytes overhead, 84-byte MPU'));
+        o.value('ethernet-vlan', _('ethernet-vlan – 42 bytes overhead, 84-byte MPU'));
+        o.value('docsis',    _('docsis – 18 bytes overhead, 64-byte MPU'));
+        o.value('pppoe-ptm', _('pppoe-ptm – 30 bytes overhead, PTM cells (VDSL2)'));
+        o.value('bridged-ptm', _('bridged-ptm – 22 bytes overhead, PTM cells'));
+        o.value('pppoe-llcsnap', _('pppoe-llcsnap – 40 bytes overhead, ATM cells'));
+        o.value('pppoe-vcmux', _('pppoe-vcmux – 32 bytes overhead, ATM cells'));
+        o.value('pppoa-llc', _('pppoa-llc – 14 bytes overhead, ATM cells'));
+        o.value('pppoa-vcmux', _('pppoa-vcmux – 10 bytes overhead, ATM cells'));
+        o.value('bridged-llcsnap', _('bridged-llcsnap – 32 bytes overhead, ATM cells'));
+        o.value('bridged-vcmux', _('bridged-vcmux – 24 bytes overhead, ATM cells'));
+        o.value('ipoa-llcsnap', _('ipoa-llcsnap – 16 bytes overhead, ATM cells'));
+        o.value('ipoa-vcmux', _('ipoa-vcmux – 8 bytes overhead, ATM cells'));
+
         o = mopt('qdisc', form.ListValue, 'cake_diffserv',
             _('Traffic Classification'),
             _('Determines how packets are sorted into CAKE tins for prioritisation.'));
@@ -472,6 +495,22 @@ return view.extend({
             _('Break large GSO/GRO segment groups into individual packets before scheduling. ' +
               'Strongly recommended – improves per-packet latency on high-throughput links.'));
         o.default = '1';
+
+        o = mopt('qdisc', form.Flag, 'cake_mq',
+            _('Use Multiqueue CAKE (cake_mq) on Upload'),
+            _('Try the multiqueue "cake_mq" qdisc on the WAN upload path. ' +
+              'Falls back automatically to plain "cake" when the kernel does ' +
+              'not provide cake_mq. Download shaping always uses plain cake.'));
+        o.default = '0';
+
+        o = mopt('qdisc', form.Value, 'cake_memlimit_kb',
+            _('CAKE Memory Limit (KiB)'),
+            _('Upper bound for CAKE queue memory in KiB. ' +
+              '<code>0</code> uses the CAKE default. Raise it on high-bandwidth ' +
+              'links with many flows if packets are dropped for lack of memory.'));
+        o.datatype = 'uinteger';
+        o.default  = '0';
+        o.placeholder = '0 (CAKE default)';
 
         /* ════════════════════════════════════════════════════
          * Advanced tab (modal)
