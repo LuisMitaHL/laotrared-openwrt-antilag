@@ -46,6 +46,7 @@
 #include <net/if.h>
 #include <netinet/ip.h>
 #include <netinet/ip_icmp.h>
+#include <sys/utsname.h>
 #include <linux/filter.h>
 
 #include <libubox/uloop.h>
@@ -57,6 +58,7 @@
 #include "history.h"
 #include "instance_lock.h"
 #include "rate_monitor.h"
+#include "tcp_census.h"
 #include "tc_netlink.h"
 #include "ubus_status.h"
 
@@ -65,6 +67,10 @@
 /* ────────────────────────────────────────────────────────────── */
 #define DIR_DL 0
 #define DIR_UL 1
+
+#ifndef ANTILAG_VERSION
+#define ANTILAG_VERSION "1.0.0-dev"
+#endif
 
 #define LOAD_IDLE 0
 #define LOAD_LOW  1
@@ -234,6 +240,7 @@ typedef struct {
     int64_t  t_next_rate_us;
     int64_t  t_last_start_pinger_us;
     int64_t  t_last_summary_us;
+    int64_t  t_last_census_us;
 
     /* Idle sleep and global response timeout */
     int     global_timeout;
@@ -468,6 +475,154 @@ static void history_capture(autorate_t *ar)
         .spare_reflectors = (uint16_t)spare,
     };
     history_add(&ar->history, &s, HISTORY_INTERVAL_MS);
+}
+
+static void cake_census_totals(const cake_qdisc_stats_t *st, int have,
+                               uint32_t *capacity_bps,
+                               uint64_t *mem_used, uint64_t *mem_limit,
+                               uint64_t *backlog, uint64_t *drops,
+                               uint64_t *ecn, uint32_t *delay_us)
+{
+    *capacity_bps = 0;
+    *mem_used = 0;
+    *mem_limit = 0;
+    *backlog = 0;
+    *drops = 0;
+    *ecn = 0;
+    *delay_us = 0;
+    if (!have)
+        return;
+    *capacity_bps = (uint32_t)(st->capacity_bps > UINT32_MAX
+                              ? UINT32_MAX : st->capacity_bps);
+    *mem_used = st->memory_used;
+    *mem_limit = st->memory_limit;
+    for (int i = 0; i < st->tin_cnt && i < 8; i++) {
+        const cake_tin_stats_t *t = &st->tins[i];
+        *backlog += t->backlog_bytes;
+        *drops += t->dropped_packets;
+        *ecn += t->ecn_packets;
+        if (t->avg_delay_us > *delay_us)
+            *delay_us = t->avg_delay_us;
+    }
+}
+
+static void emit_meta(autorate_t *ar)
+{
+    if (!ar->cfg.log_census)
+        return;
+
+    struct utsname u;
+    const char *kernel = "-";
+    if (uname(&u) == 0 && u.release[0])
+        kernel = u.release;
+
+    tcp_census_t tc;
+    int tcp_ok = (tcp_census_collect(&tc) == 0);
+
+    records_meta_t rec = {
+        .ts_ms = records_now_ms(),
+        .version = ANTILAG_VERSION,
+        .kernel = kernel,
+        .dl_if = ar->cfg.dl_if,
+        .ul_if = ar->cfg.ul_if,
+        .ping_type = ar->cfg.ping_type == 1 ? "timestamp" : "echo",
+        .ping_dscp = ar->cfg.ping_dscp,
+        .no_reflectors = ar->cfg.no_reflectors,
+        .no_pingers = ar->cfg.no_pingers,
+        .cake_overhead = ar->cfg.cake_overhead,
+        .cake_mpu = ar->cfg.cake_mpu,
+        .cake_diffserv = ar->cfg.cake_diffserv,
+        .cake_dl_flow = ar->cfg.cake_dl_flow_mode,
+        .cake_ul_flow = ar->cfg.cake_ul_flow_mode,
+        .cake_rtt_us = ar->cfg.cake_rtt_us,
+        .cake_memlimit = ar->cfg.cake_memlimit_bytes,
+        .base_dl_kbps = ar->cfg.base_dl_shaper_rate_kbps,
+        .base_ul_kbps = ar->cfg.base_ul_shaper_rate_kbps,
+        .max_dl_kbps = ar->cfg.max_dl_shaper_rate_kbps,
+        .max_ul_kbps = ar->cfg.max_ul_shaper_rate_kbps,
+        .tcp_census = tcp_ok ? 1 : 0,
+    };
+    char buf[768];
+    if (records_format_meta(buf, sizeof(buf), &rec) > 0)
+        records_emit(1, buf);
+}
+
+static void emit_census(autorate_t *ar, int64_t now)
+{
+    if (!ar->cfg.log_census)
+        return;
+
+    cake_qdisc_stats_t dl = { 0 }, ul = { 0 };
+    int have_dl = 0, have_ul = 0;
+    if (ar->tc_nl && ar->dl_setup_done)
+        have_dl = (tc_cake_get_stats(ar->tc_nl, ar->cfg.dl_if, &dl) == 0);
+    if (ar->tc_nl && ar->ul_setup_done)
+        have_ul = (tc_cake_get_stats(ar->tc_nl, ar->cfg.ul_if, &ul) == 0);
+
+    tcp_census_t tc;
+    int tcp_ok = (tcp_census_collect(&tc) == 0);
+
+    int32_t base_dl_ms10 = 0, base_ul_ms10 = 0;
+    reflector_baseline_avg_ms10(ar, &base_dl_ms10, &base_ul_ms10);
+    int spare = ar->pool_n > ar->no_active_reflectors
+              ? ar->pool_n - ar->no_active_reflectors : 0;
+
+    records_census_t rec = {
+        .ts_ms = records_now_ms(),
+        .uptime_s = (now - ar->t_started_us) / 1000000LL,
+        .state = state_str(ar->main_state),
+        .dl_kbps = ar->shaper_rate_kbps[DIR_DL],
+        .ul_kbps = ar->shaper_rate_kbps[DIR_UL],
+        .achieved_dl_kbps = ar->achieved_rate_kbps[DIR_DL],
+        .achieved_ul_kbps = ar->achieved_rate_kbps[DIR_UL],
+        .load_dl = load_str(ar->load_condition[DIR_DL]),
+        .load_ul = load_str(ar->load_condition[DIR_UL]),
+        .dl_owd_ms = base_dl_ms10 / 10.0,
+        .ul_owd_ms = base_ul_ms10 / 10.0,
+        .dl_owd_delta_ms = ar->avg_owd_delta_us[DIR_DL] / 1000.0,
+        .ul_owd_delta_ms = ar->avg_owd_delta_us[DIR_UL] / 1000.0,
+        .active = ar->no_active_reflectors,
+        .spare = spare,
+        .replacements = ar->reflector_replacements,
+        .tcp_census = tcp_ok ? 1 : 0,
+        .tcp_sockets = tcp_ok ? tc.sockets : 0,
+        .tcp_rtt_p50_us = tcp_ok ? tc.rtt_p50_us : 0,
+        .tcp_rtt_p90_us = tcp_ok ? tc.rtt_p90_us : 0,
+        .tcp_rttvar_us = tcp_ok ? tc.rttvar_avg_us : 0,
+        .tcp_retrans = tcp_ok ? tc.retrans : 0,
+        .tcp_unacked = tcp_ok ? tc.unacked : 0,
+        .tcp_notsent_bytes = tcp_ok ? tc.notsent_bytes : 0,
+        .tcp_rqueue_bytes = tcp_ok ? tc.rqueue_bytes : 0,
+        .tcp_wqueue_bytes = tcp_ok ? tc.wqueue_bytes : 0,
+    };
+    cake_census_totals(&dl, have_dl,
+                       &rec.cake_dl_capacity_bps,
+                       &rec.cake_dl_mem_used, &rec.cake_dl_mem_limit,
+                       &rec.cake_dl_backlog_bytes,
+                       &rec.cake_dl_dropped_packets,
+                       &rec.cake_dl_ecn_packets,
+                       &rec.cake_dl_avg_delay_us);
+    cake_census_totals(&ul, have_ul,
+                       &rec.cake_ul_capacity_bps,
+                       &rec.cake_ul_mem_used, &rec.cake_ul_mem_limit,
+                       &rec.cake_ul_backlog_bytes,
+                       &rec.cake_ul_dropped_packets,
+                       &rec.cake_ul_ecn_packets,
+                       &rec.cake_ul_avg_delay_us);
+
+    char buf[2048];
+    if (records_format_census(buf, sizeof(buf), &rec) > 0)
+        records_emit(1, buf);
+}
+
+static void maybe_emit_census(autorate_t *ar, int64_t now)
+{
+    if (!ar->cfg.log_census)
+        return;
+    if (now - ar->t_last_census_us < 5000000LL)
+        return;
+    emit_census(ar, now);
+    ar->t_last_census_us = now;
 }
 
 /*
@@ -2552,6 +2707,7 @@ static void rate_timer_cb(struct uloop_timeout *t)
         ar->t_sustained_idle_us = 0;
         history_capture(ar);
         write_status_file(ar);
+        maybe_emit_census(ar, now_us());
         goto rearm;
     }
 
@@ -2666,6 +2822,7 @@ static void rate_timer_cb(struct uloop_timeout *t)
 
     /* Update LuCI status file every rate-monitor tick */
     write_status_file(ar);
+    maybe_emit_census(ar, now);
 
 rearm:
     {
@@ -3161,6 +3318,7 @@ static int daemon_run(const char *section)
     /* Status file for LuCI */
     ar.t_started_us = now_us();
     ar.t_last_summary_us       = ar.t_started_us;
+    ar.t_last_census_us        = ar.t_started_us;
     ar.t_last_replacement_us = ar.t_started_us;
     ar.t_last_comparison_us  = ar.t_started_us;
 
@@ -3190,6 +3348,7 @@ static int daemon_run(const char *section)
     signal(SIGTERM, handle_signal);
 
     antilag_ubus_init(ar.cfg.instance_id, fill_ubus_status, &ar);
+    emit_meta(&ar);
 
     ar.if_up_timer.cb = if_up_timer_cb;
     ar.startup_timer.cb = startup_timer_cb;
