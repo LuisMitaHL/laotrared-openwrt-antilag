@@ -119,6 +119,7 @@ typedef struct {
     int64_t  reflector_comparison_interval_us;
     int64_t  reflector_sum_owd_baselines_delta_thr_us;
     int64_t  reflector_owd_delta_ewma_delta_thr_us;
+    int      retain_reflector_stats;
 
     /* Stall */
     int      stall_detection_thr;
@@ -301,6 +302,9 @@ typedef struct {
 
 int  config_load(const char *uci_section, cake_config_t *cfg);
 void config_set_defaults(cake_config_t *cfg);
+
+/* Random 32-bit value from the config module's seeded xorshift RNG. */
+uint32_t config_random(void);
 
 /* Human-readable name for a cfg->mode value ("dynamic" / "static"). */
 const char *config_mode_name(int mode);

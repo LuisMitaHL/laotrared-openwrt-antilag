@@ -305,6 +305,7 @@ void config_set_defaults(cake_config_t *cfg)
     cfg->reflector_comparison_interval_us       =   60LL * 1000000LL; /* 1 min */
     cfg->reflector_sum_owd_baselines_delta_thr_us = 20000;  /* 20 ms */
     cfg->reflector_owd_delta_ewma_delta_thr_us    = 10000;  /* 10 ms */
+    cfg->retain_reflector_stats                   = 1;
 
     /* Stall */
     cfg->stall_detection_thr             = 5;
@@ -361,6 +362,11 @@ static void rng_seed(void)
         close(fd);
     if (!rng_state)
         rng_state = 0x9e3779b9u;
+}
+
+uint32_t config_random(void)
+{
+    return rng_next();
 }
 
 static int add_reflector(cake_config_t *cfg, const char *s, int *seen, int quiet)
@@ -543,6 +549,7 @@ static int config_validate(cake_config_t *cfg)
     CLAMP(cfg->startup_wait_us, 0, 3600000000LL);
     if (cfg->reflector_replacement_interval_us < 60000000)
         cfg->reflector_replacement_interval_us = 60000000;
+    CLAMP(cfg->retain_reflector_stats, 0, 1);
     if (cfg->reflector_comparison_interval_us < 1000000)
         cfg->reflector_comparison_interval_us = 1000000;
 
@@ -696,6 +703,7 @@ int config_load(const char *section_name, cake_config_t *cfg)
     UCI_S_US(reflector_comparison_interval_us,       "reflector_comparison_interval_s");
     UCI_MS_US(reflector_sum_owd_baselines_delta_thr_us, "reflector_sum_owd_baselines_delta_thr_ms");
     UCI_MS_US(reflector_owd_delta_ewma_delta_thr_us,    "reflector_owd_delta_ewma_delta_thr_ms");
+    UCI_INT  (retain_reflector_stats,                   "retain_reflector_stats");
 
     /* Stall */
     UCI_INT  (stall_detection_thr,             "stall_detection_thr");

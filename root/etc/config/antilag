@@ -104,6 +104,7 @@ config antilag 'wan'
     option reflector_comparison_interval_s           '60'
     option reflector_sum_owd_baselines_delta_thr_ms  '20.0'
     option reflector_owd_delta_ewma_delta_thr_ms     '10.0'
+    option retain_reflector_stats                    '1'
 
     # ── Stall detection ──────────────────────────────────────
     option stall_detection_thr           '5'
