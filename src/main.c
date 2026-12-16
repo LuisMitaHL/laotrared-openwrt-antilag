@@ -2449,10 +2449,67 @@ static void assign_reflector(autorate_t *ar, int ridx, int pool_idx,
     }
 }
 
-/* Swap the first spare into slot p; the replaced pool entry goes to the
- * back of the queue and its baseline/EWMA stats are retained by pool index. */
-static int replace_reflector(autorate_t *ar, int p, int64_t t_now_us,
-                             const char *why)
+static int64_t reflector_baseline_sum_us(const reflector_t *r)
+{
+    return r->dl_owd_baseline_us + r->ul_owd_baseline_us;
+}
+
+static int64_t retained_ewma_sum_us(const retained_reflector_t *rt)
+{
+    return rt->dl_owd_delta_ewma_us + rt->ul_owd_delta_ewma_us;
+}
+
+/* Find the spare with the lowest baseline sum.  Only spares with retained
+ * stats are ranked; an unmeasured spare is not assumed to be better. */
+static int best_spare_by_baseline(const autorate_t *ar, int64_t *best_us)
+{
+    int n = ar->no_active_reflectors;
+    int best_pos = -1;
+    int64_t best = INT64_MAX;
+
+    for (int k = n; k < ar->pool_n; k++) {
+        const retained_reflector_t *rt =
+            &ar->retained[ar->pool_order[k]];
+        if (!rt->valid)
+            continue;
+        int64_t sum = rt->dl_owd_baseline_us + rt->ul_owd_baseline_us;
+        if (sum < best) {
+            best = sum;
+            best_pos = k;
+        }
+    }
+
+    *best_us = best;
+    return best_pos;
+}
+
+static int best_spare_by_ewma(const autorate_t *ar, int64_t *best_us)
+{
+    int n = ar->no_active_reflectors;
+    int best_pos = -1;
+    int64_t best = INT64_MAX;
+
+    for (int k = n; k < ar->pool_n; k++) {
+        const retained_reflector_t *rt =
+            &ar->retained[ar->pool_order[k]];
+        if (!rt->valid)
+            continue;
+        int64_t sum = retained_ewma_sum_us(rt);
+        if (sum < best) {
+            best = sum;
+            best_pos = k;
+        }
+    }
+
+    *best_us = best;
+    return best_pos;
+}
+
+/* Swap the selected spare into slot p; the replaced pool entry goes to
+ * the back of the queue and its baseline/EWMA stats are retained by pool
+ * index.  spare_pos is an index into pool_order (active count .. pool_n-1). */
+static int replace_reflector(autorate_t *ar, int p, int spare_pos,
+                             int64_t t_now_us, const char *why)
 {
     int n = ar->no_active_reflectors;
     reflector_t *r = &ar->reflectors[p];
@@ -2479,8 +2536,11 @@ static int replace_reflector(autorate_t *ar, int p, int64_t t_now_us,
         return 0;
     }
 
+    if (spare_pos < n || spare_pos >= ar->pool_n)
+        spare_pos = n;
+
     int bad = ar->pool_order[p];
-    int fresh = ar->pool_order[n];
+    int fresh = ar->pool_order[spare_pos];
     retained_reflector_t *rt = &ar->retained[bad];
 
     rt->valid = ar->cfg.retain_reflector_stats && r->baseline_valid;
@@ -2489,8 +2549,8 @@ static int replace_reflector(autorate_t *ar, int p, int64_t t_now_us,
     rt->dl_owd_delta_ewma_us = r->dl_owd_delta_ewma_us;
     rt->ul_owd_delta_ewma_us = r->ul_owd_delta_ewma_us;
 
-    memmove(&ar->pool_order[n], &ar->pool_order[n + 1],
-            (size_t)(ar->pool_n - n - 1) * sizeof(int));
+    memmove(&ar->pool_order[spare_pos], &ar->pool_order[spare_pos + 1],
+            (size_t)(ar->pool_n - spare_pos - 1) * sizeof(int));
     ar->pool_order[ar->pool_n - 1] = bad;
     ar->pool_order[p] = fresh;
 
@@ -2545,13 +2605,16 @@ static void health_timer_cb(struct uloop_timeout *t)
         if (ar->no_active_reflectors > 0) {
             int p = (int)(config_random() %
                           (uint32_t)ar->no_active_reflectors);
-            if (replace_reflector(ar, p, now, "rotated (periodic)"))
+            if (replace_reflector(ar, p, ar->no_active_reflectors, now,
+                                  "rotated (periodic)"))
                 refresh_reflector_addrs(ar);
         }
         goto rearm;
     }
 
-    /* Prefer the reflector with the lowest baseline/jitter in the pool. */
+    /* Compare each active reflector against the best known spare.  Rank by
+     * retained stats only: replacing with an unmeasured spare caused the pool
+     * to rotate every comparison interval without knowing it was better. */
     if (now > ar->t_last_comparison_us + c->reflector_comparison_interval_us) {
         ar->t_last_comparison_us = now;
 
@@ -2560,39 +2623,36 @@ static void health_timer_cb(struct uloop_timeout *t)
         for (int i = 0; i < n; i++)
             all_valid &= ar->reflectors[i].baseline_valid;
 
-        if (all_valid && n > 1) {
-            int64_t min_sum = INT64_MAX;
-            int64_t min_ewma[2] = { INT64_MAX, INT64_MAX };
+        if (all_valid && n > 0 && ar->pool_n > n) {
+            int64_t best_baseline_us = INT64_MAX;
+            int64_t best_ewma_us = INT64_MAX;
+            int best_baseline_pos =
+                best_spare_by_baseline(ar, &best_baseline_us);
+            int best_ewma_pos =
+                best_spare_by_ewma(ar, &best_ewma_us);
+
             for (int i = 0; i < n; i++) {
                 reflector_t *r = &ar->reflectors[i];
-                int64_t sum = r->dl_owd_baseline_us + r->ul_owd_baseline_us;
-                if (sum < min_sum) min_sum = sum;
-                if (r->dl_owd_delta_ewma_us < min_ewma[DIR_DL])
-                    min_ewma[DIR_DL] = r->dl_owd_delta_ewma_us;
-                if (r->ul_owd_delta_ewma_us < min_ewma[DIR_UL])
-                    min_ewma[DIR_UL] = r->ul_owd_delta_ewma_us;
-            }
-            for (int i = 0; i < n; i++) {
-                reflector_t *r = &ar->reflectors[i];
-                int64_t sum = r->dl_owd_baseline_us + r->ul_owd_baseline_us;
-                if (sum - min_sum >
-                    c->reflector_sum_owd_baselines_delta_thr_us) {
-                    if (replace_reflector(ar, i, now,
+                int64_t base_sum = reflector_baseline_sum_us(r);
+                int64_t ewma_sum = r->dl_owd_delta_ewma_us +
+                                   r->ul_owd_delta_ewma_us;
+
+                if (best_baseline_pos >= 0 &&
+                    base_sum - best_baseline_us >
+                        c->reflector_sum_owd_baselines_delta_thr_us) {
+                    if (replace_reflector(ar, i, best_baseline_pos, now,
                                           "has a high baseline"))
                         refresh_reflector_addrs(ar);
                     goto rearm;
                 }
-                if (r->dl_owd_delta_ewma_us - min_ewma[DIR_DL] >
-                    c->reflector_owd_delta_ewma_delta_thr_us) {
-                    if (replace_reflector(ar, i, now,
-                                          "is jittery (download)"))
-                        refresh_reflector_addrs(ar);
-                    goto rearm;
-                }
-                if (r->ul_owd_delta_ewma_us - min_ewma[DIR_UL] >
-                    c->reflector_owd_delta_ewma_delta_thr_us) {
-                    if (replace_reflector(ar, i, now,
-                                          "is jittery (upload)"))
+                if (best_ewma_pos >= 0 &&
+                    ewma_sum - best_ewma_us >
+                        c->reflector_owd_delta_ewma_delta_thr_us) {
+                    const char *why =
+                        (r->dl_owd_delta_ewma_us >= r->ul_owd_delta_ewma_us)
+                        ? "is jittery (download)"
+                        : "is jittery (upload)";
+                    if (replace_reflector(ar, i, best_ewma_pos, now, why))
                         refresh_reflector_addrs(ar);
                     goto rearm;
                 }
@@ -2618,7 +2678,8 @@ static void health_timer_cb(struct uloop_timeout *t)
         r->offences_idx   = (widx + 1) % win;
 
         if (r->sum_offences >= c->reflector_misbehaving_detection_thr) {
-            if (replace_reflector(ar, i, now, "is not responding"))
+            if (replace_reflector(ar, i, ar->no_active_reflectors, now,
+                                  "is not responding"))
                 replaced = 1;
             break;  /* at most one replacement per check */
         }
