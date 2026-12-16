@@ -720,6 +720,14 @@ return view.extend({
               'debugging session, then disable. Off by default.'));
         o.default = '0';
 
+        o = moptDyn('advanced', form.Flag, 'log_records',
+            _('Log Structured Diagnostic Records'),
+            _('Emit DATA, SHAPER, LOAD, REFLECTOR and SUMMARY records to ' +
+              'syslog for each dynamic instance. DATA is emitted per ping ' +
+              'reply, so this can be noisy. Off by default; intended for ' +
+              'analysis captures.'));
+        o.default = '0';
+
         o = moptDyn('advanced', form.Flag, 'log_census',
             _('Log 5s Diagnostic Census'),
             _('Emit a META record once at startup and a CENSUS record every ' +
