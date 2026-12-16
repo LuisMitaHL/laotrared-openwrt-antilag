@@ -1151,7 +1151,15 @@ return view.extend({
                 historyPane,
                 configPane
             ]);
-            var page = E('div', {}, [ bar, tabs ]);
+            var pageStyle = E('style', {}, [
+                '.antilag-page div.cbi-tooltip:not(.error):not(.notice):not(.warning):not(.success) {',
+                'color: var(--text-color-high, var(--text-color-highest, #e6e6e6)) !important;',
+                'background: var(--background-color-high, #2b2b2b) !important;',
+                'border: 1px solid var(--border-color-medium, rgba(127,127,127,0.35)) !important;',
+                '}',
+                '.antilag-page .antilag-chart-card svg text { fill: currentColor !important; stroke: none !important; }'
+            ].join(' '));
+            var page = E('div', { 'class': 'antilag-page' }, [ pageStyle, bar, tabs ]);
             ui.tabs.initTabGroup(tabs.childNodes);
 
             return page;

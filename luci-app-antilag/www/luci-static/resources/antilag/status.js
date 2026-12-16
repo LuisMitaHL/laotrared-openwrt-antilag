@@ -253,10 +253,13 @@ function svgEl(tag, attrs) {
 /*
  * buildMiniChart – render a small dependency-free SVG line chart.
  * series: [{ label, color, values }], fmt: value formatter.
+ * yLabel: optional rotated Y-axis legend/unit label.
+ * yTicks: optional [{ value, label }] custom Y-axis ticks (e.g. load levels).
  */
-function buildMiniChart(title, series, fmt, forceMinMax) {
-    var W = 320, H = 110;
-    var padL = 6, padR = 6, padT = 8, padB = 20;
+function buildMiniChart(title, series, fmt, forceMinMax, yLabel, yTicks) {
+    var W = 360, H = 124;
+    var padL = 70, padR = 10, padT = 10, padB = 18;
+    var plotH = H - padT - padB;
 
     var vals = [];
     series.forEach(function(s) { vals = vals.concat(s.values); });
@@ -274,7 +277,6 @@ function buildMiniChart(title, series, fmt, forceMinMax) {
         min -= 1;
     }
     var span = max - min;
-    var n = Math.max.apply(null, series.map(function(s) { return s.values.length; }));
 
     function px(i, count) {
         if (count <= 1)
@@ -282,7 +284,7 @@ function buildMiniChart(title, series, fmt, forceMinMax) {
         return padL + (W - padL - padR) * (i / (count - 1));
     }
     function py(v) {
-        return padT + (H - padT - padB) * (1 - (v - min) / span);
+        return padT + plotH * (1 - (v - min) / span);
     }
 
     var svg = svgEl('svg', {
@@ -293,15 +295,52 @@ function buildMiniChart(title, series, fmt, forceMinMax) {
         style: 'display:block;width:100%;height:auto;max-width:100%;overflow:visible'
     });
 
-    /* Horizontal guide lines */
-    [0, 0.5, 1].forEach(function(f) {
-        var y = padT + (H - padT - padB) * f;
+    /* Y-axis ticks, labels and horizontal guide lines. */
+    var ticks = yTicks;
+    if (!ticks) {
+        var mid = (min + max) / 2;
+        ticks = [
+            { value: max, label: fmt(max) },
+            { value: mid, label: fmt(mid) },
+            { value: min, label: fmt(min) }
+        ];
+    }
+    ticks.forEach(function(t) {
+        var y = py(t.value);
         svg.appendChild(svgEl('line', {
             x1: padL, x2: W - padR, y1: y, y2: y,
-            stroke: 'currentColor', 'stroke-opacity': '0.12',
+            stroke: 'currentColor', 'stroke-opacity': '0.16',
             'stroke-width': '1'
         }));
+        var text = svgEl('text', {
+            x: padL - 6,
+            y: (y + 3).toFixed(1),
+            'text-anchor': 'end',
+            'font-size': '8.5',
+            'font-family': 'inherit',
+            fill: 'currentColor',
+            'fill-opacity': '0.78'
+        });
+        text.textContent = t.label;
+        svg.appendChild(text);
     });
+
+    if (yLabel) {
+        var midY = (padT + plotH / 2).toFixed(1);
+        var axisTitle = svgEl('text', {
+            x: '10',
+            y: midY,
+            'text-anchor': 'middle',
+            'font-size': '8.5',
+            'font-weight': '600',
+            'font-family': 'inherit',
+            fill: 'currentColor',
+            'fill-opacity': '0.75',
+            transform: 'rotate(-90 10 ' + midY + ')'
+        });
+        axisTitle.textContent = yLabel;
+        svg.appendChild(axisTitle);
+    }
 
     series.forEach(function(s) {
         if (!s.values.length)
@@ -329,8 +368,10 @@ function buildMiniChart(title, series, fmt, forceMinMax) {
     }).join(' · ');
 
     return E('div', {
+        'class': 'antilag-chart-card',
         'style': 'border:1px solid rgba(127,127,127,0.25);' +
-                 'border-radius:4px;padding:0.55em 0.7em;min-width:0;box-sizing:border-box'
+                 'border-radius:4px;padding:0.55em 0.7em;min-width:0;box-sizing:border-box;' +
+                 'color:var(--text-color-high,inherit)'
     }, [
         E('div', { 'style': 'display:flex;justify-content:space-between;gap:0.5em;flex-wrap:wrap;font-size:90%' }, [
             E('strong', {}, title),
@@ -338,8 +379,8 @@ function buildMiniChart(title, series, fmt, forceMinMax) {
         ]),
         svg,
         E('div', { 'style': 'display:flex;justify-content:space-between;color:var(--text-color-low,#888);font-size:80%' }, [
-            E('span', {}, fmt(min)),
-            E('span', {}, fmt(max))
+            E('span', {}, _('older')),
+            E('span', {}, _('now'))
         ]),
         E('div', { 'style': 'display:flex;gap:0.8em;flex-wrap:wrap;font-size:85%;margin-top:0.15em' },
             series.map(function(s) {
@@ -369,7 +410,7 @@ function buildCharts(sid) {
             { label: _('DL shaper'), color: '#7fb3f5', values: h.shaperDl, dash: '5 4' },
             { label: _('UL shaper'), color: '#7fd3a8', values: h.shaperUl, dash: '5 4' }
         ],
-        fmtKbps, [0, 0]);
+        fmtKbps, [0, 0], _('Bandwidth'));
 
     var owd = buildMiniChart(
         _('OWD delta history'),
@@ -377,7 +418,7 @@ function buildCharts(sid) {
             { label: _('DL'), color: '#2b7de9', values: h.owdDl },
             { label: _('UL'), color: '#1a9e55', values: h.owdUl }
         ],
-        function(v) { return v.toFixed(1) + ' ms'; }, [-5, 5]);
+        function(v) { return v.toFixed(1) + ' ms'; }, [-5, 5], _('OWD delta'));
 
     var baseline = buildMiniChart(
         _('OWD baseline history'),
@@ -385,7 +426,7 @@ function buildCharts(sid) {
             { label: _('DL'), color: '#2b7de9', values: h.baseDl },
             { label: _('UL'), color: '#1a9e55', values: h.baseUl }
         ],
-        function(v) { return v.toFixed(1) + ' ms'; });
+        function(v) { return v.toFixed(1) + ' ms'; }, null, _('Baseline'));
 
     var load = buildMiniChart(
         _('Load history'),
@@ -393,7 +434,12 @@ function buildCharts(sid) {
             { label: _('DL'), color: '#2b7de9', values: h.loadDl },
             { label: _('UL'), color: '#1a9e55', values: h.loadUl }
         ],
-        fmtLoadValue, [0, 3]);
+        fmtLoadValue, [0, 3], _('Load'), [
+            { value: 3, label: _('Bufferbloat') },
+            { value: 2, label: _('High') },
+            { value: 1, label: _('Low') },
+            { value: 0, label: _('Idle') }
+        ]);
 
     var src = h.source === 'daemon' ? _('daemon') : _('browser');
     var span = fmtSpan(h.span_s);

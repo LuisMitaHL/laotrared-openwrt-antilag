@@ -142,6 +142,10 @@ msgstr "Retardo medio"
 msgid "Backlog"
 msgstr "Cola pendiente"
 
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:413
+msgid "Bandwidth"
+msgstr "Ancho de banda"
+
 #: luci-app-antilag/www/luci-static/resources/view/antilag.js:313
 msgid "Base Download Rate (kbps)"
 msgstr "Velocidad base de bajada (kbps)"
@@ -149,6 +153,10 @@ msgstr "Velocidad base de bajada (kbps)"
 #: luci-app-antilag/www/luci-static/resources/view/antilag.js:326
 msgid "Base Upload Rate (kbps)"
 msgstr "Velocidad base de subida (kbps)"
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:429
+msgid "Baseline"
+msgstr "Línea base"
 
 #: luci-app-antilag/www/luci-static/resources/antilag/status.js:736
 msgid "Baseline DL / UL"
@@ -620,6 +628,10 @@ msgstr "El demonio ha detectado un estancamiento del enlace."
 msgid "Live history"
 msgstr "Historial en vivo"
 
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:437
+msgid "Load"
+msgstr "Carga"
+
 #: luci-app-antilag/www/luci-static/resources/antilag/status.js:391
 msgid "Load history"
 msgstr "Historial de carga"
@@ -839,6 +851,10 @@ msgstr "Δ OWD subida"
 #: luci-app-antilag/www/luci-static/resources/antilag/status.js:383
 msgid "OWD baseline history"
 msgstr "Historial de línea base OWD"
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:421
+msgid "OWD delta"
+msgstr "Delta OWD"
 
 #: luci-app-antilag/www/luci-static/resources/antilag/status.js:737
 msgid "OWD delta DL / UL"
@@ -1431,6 +1447,14 @@ msgstr "ipoa-vcmux: 8 bytes de sobrecarga, celdas ATM"
 #: luci-app-antilag/www/luci-static/resources/view/antilag.js:530
 msgid "none – no isolation"
 msgstr "none: sin aislamiento"
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:383
+msgid "now"
+msgstr "ahora"
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:382
+msgid "older"
+msgstr "anterior"
 
 #: luci-app-antilag/www/luci-static/resources/view/antilag.js:472
 msgid "pppoa-llc – 14 bytes overhead, ATM cells"

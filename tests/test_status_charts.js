@@ -100,6 +100,12 @@ var chart = exposed.buildCharts('wan');
 assert(chart && chart.tag === 'div');
 assert(chart.children[0].children[0].indexOf('daemon') >= 0);
 assert.strictEqual(chart.children[1].children.length, 4);
+chart.children[1].children.forEach(function(card) {
+    var svg = card.children[1];
+    assert.strictEqual(svg.tag, 'svg');
+    var texts = svg.children.filter(function(c) { return c.tag === 'text'; });
+    assert(texts.length >= 4); /* >=3 Y ticks + rotated axis legend */
+});
 
 /* Browser fallback builds local history when daemon history is absent. */
 exposed.recordHistory('lan', {

@@ -172,12 +172,20 @@ msgstr ""
 msgid "Backlog"
 msgstr ""
 
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:413
+msgid "Bandwidth"
+msgstr ""
+
 #: luci-app-antilag/www/luci-static/resources/view/antilag.js:313
 msgid "Base Download Rate (kbps)"
 msgstr ""
 
 #: luci-app-antilag/www/luci-static/resources/view/antilag.js:326
 msgid "Base Upload Rate (kbps)"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:429
+msgid "Baseline"
 msgstr ""
 
 #: luci-app-antilag/www/luci-static/resources/antilag/status.js:736
@@ -718,6 +726,10 @@ msgstr ""
 msgid "Live history"
 msgstr ""
 
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:437
+msgid "Load"
+msgstr ""
+
 #: luci-app-antilag/www/luci-static/resources/antilag/status.js:391
 msgid "Load history"
 msgstr ""
@@ -959,6 +971,10 @@ msgstr ""
 
 #: luci-app-antilag/www/luci-static/resources/antilag/status.js:383
 msgid "OWD baseline history"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:421
+msgid "OWD delta"
 msgstr ""
 
 #: luci-app-antilag/www/luci-static/resources/antilag/status.js:737
@@ -1629,6 +1645,14 @@ msgstr ""
 #: luci-app-antilag/www/luci-static/resources/view/antilag.js:514
 #: luci-app-antilag/www/luci-static/resources/view/antilag.js:530
 msgid "none – no isolation"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:383
+msgid "now"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:382
+msgid "older"
 msgstr ""
 
 #: luci-app-antilag/www/luci-static/resources/view/antilag.js:472
