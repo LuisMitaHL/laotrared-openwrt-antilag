@@ -553,6 +553,7 @@ static void write_status_file(autorate_t *ar)
         "  \"active_reflectors\": %d,\n"
         "  \"spare_reflectors\": %d,\n"
         "  \"global_timeout\": %d,\n"
+        "  \"global_response_seen\": %d,\n"
         "  \"global_last_response_ms\": %lld,\n"
         "  \"reflector_replacements\": %u,\n"
         "  \"ping_type\": \"%s\",\n"
@@ -576,6 +577,7 @@ static void write_status_file(autorate_t *ar)
         ar->no_active_reflectors,
         spare,
         ar->global_timeout,
+        ar->global_last_response_us > 0 ? 1 : 0,
         global_last_ms,
         ar->reflector_replacements,
         ar->cfg.ping_type == 1 ? "timestamp" : "echo",
@@ -596,13 +598,13 @@ static void write_status_file(autorate_t *ar)
             ", \"valid\": %d, \"dl_baseline_us\": %lld, "
             "\"ul_baseline_us\": %lld, \"dl_delta_ewma_us\": %lld, "
             "\"ul_delta_ewma_us\": %lld, \"offences\": %d, "
-            "\"last_response_ms\": %lld }%s\n",
+            "\"responded\": %d, \"last_response_ms\": %lld }%s\n",
             r->baseline_valid,
             (long long)r->dl_owd_baseline_us,
             (long long)r->ul_owd_baseline_us,
             (long long)r->dl_owd_delta_ewma_us,
             (long long)r->ul_owd_delta_ewma_us,
-            r->sum_offences, last_ms,
+            r->sum_offences, r->last_response_us > 0 ? 1 : 0, last_ms,
             (i + 1 < ar->no_active_reflectors) ? "," : "");
     }
     fprintf(f, "  ]\n");
@@ -731,6 +733,8 @@ static int fill_ubus_status(struct blob_buf *b, void *priv)
     blobmsg_add_u32(b, "active_reflectors", (uint32_t)ar->no_active_reflectors);
     blobmsg_add_u32(b, "spare_reflectors", (uint32_t)spare);
     blobmsg_add_u8(b, "global_timeout", ar->global_timeout ? 1 : 0);
+    blobmsg_add_u8(b, "global_response_seen",
+                   ar->global_last_response_us > 0 ? 1 : 0);
     blobmsg_add_u64(b, "global_last_response_ms",
                     ar->global_last_response_us > 0 &&
                     t_now > ar->global_last_response_us
@@ -762,6 +766,7 @@ static int fill_ubus_status(struct blob_buf *b, void *priv)
         blobmsg_add_u64(b, "ul_delta_ewma_us",
                         (uint64_t)r->ul_owd_delta_ewma_us);
         blobmsg_add_u32(b, "offences", (uint32_t)r->sum_offences);
+        blobmsg_add_u8(b, "responded", r->last_response_us > 0 ? 1 : 0);
         blobmsg_add_u32(b, "last_response_ms",
                         r->last_response_us > 0 && t_now > r->last_response_us
                         ? (uint32_t)((t_now - r->last_response_us) / 1000)
