@@ -111,6 +111,235 @@ function fmtUs(us) {
     return us + ' µs';
 }
 
+/* ── History and SVG mini-charts ─────────────────────────────── */
+
+var HISTORY_MAX = 60;
+var history = {};
+
+function recordHistory(sid, st) {
+    var now = Date.now();
+    var h = history[sid];
+    if (h && now - h.ts < 1000)
+        return;
+
+    if (!h) {
+        h = history[sid] = {
+            ts: 0,
+            dl: [], ul: [], owdDl: [], owdUl: []
+        };
+    }
+    h.ts = now;
+
+    function push(arr, val) {
+        if (arr.length >= HISTORY_MAX)
+            arr.shift();
+        arr.push(val);
+    }
+
+    push(h.dl,    Number(st.achieved_dl_kbps) || 0);
+    push(h.ul,    Number(st.achieved_ul_kbps) || 0);
+    push(h.owdDl, (Number(st.avg_owd_dl_ms10) || 0) / 10);
+    push(h.owdUl, (Number(st.avg_owd_ul_ms10) || 0) / 10);
+}
+
+function svgEl(tag, attrs) {
+    var el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    if (attrs) {
+        for (var k in attrs)
+            el.setAttribute(k, attrs[k]);
+    }
+    return el;
+}
+
+/*
+ * buildMiniChart – render a small dependency-free SVG line chart.
+ * series: [{ label, color, values }], fmt: value formatter.
+ */
+function buildMiniChart(title, series, fmt, forceMinMax) {
+    var W = 320, H = 110;
+    var padL = 6, padR = 6, padT = 8, padB = 20;
+
+    var vals = [];
+    series.forEach(function(s) { vals = vals.concat(s.values); });
+    if (!vals.length)
+        vals = [0];
+
+    var min = Math.min.apply(null, vals);
+    var max = Math.max.apply(null, vals);
+    if (forceMinMax) {
+        min = Math.min(min, forceMinMax[0]);
+        max = Math.max(max, forceMinMax[1]);
+    }
+    if (max === min) {
+        max += 1;
+        min -= 1;
+    }
+    var span = max - min;
+    var n = Math.max.apply(null, series.map(function(s) { return s.values.length; }));
+
+    function px(i, count) {
+        if (count <= 1)
+            return padL;
+        return padL + (W - padL - padR) * (i / (count - 1));
+    }
+    function py(v) {
+        return padT + (H - padT - padB) * (1 - (v - min) / span);
+    }
+
+    var svg = svgEl('svg', {
+        viewBox: '0 0 ' + W + ' ' + H,
+        width: '100%',
+        height: String(H),
+        role: 'img',
+        'aria-label': title,
+        style: 'display:block;max-width:100%;overflow:visible'
+    });
+
+    /* Horizontal guide lines */
+    [0, 0.5, 1].forEach(function(f) {
+        var y = padT + (H - padT - padB) * f;
+        svg.appendChild(svgEl('line', {
+            x1: padL, x2: W - padR, y1: y, y2: y,
+            stroke: 'currentColor', 'stroke-opacity': '0.12',
+            'stroke-width': '1'
+        }));
+    });
+
+    series.forEach(function(s) {
+        if (!s.values.length)
+            return;
+        var pts = [];
+        for (var i = 0; i < s.values.length; i++)
+            pts.push(px(i, s.values.length).toFixed(1) + ',' + py(s.values[i]).toFixed(1));
+        svg.appendChild(svgEl('polyline', {
+            points: pts.join(' '),
+            fill: 'none',
+            stroke: s.color,
+            'stroke-width': '1.8',
+            'stroke-linejoin': 'round',
+            'stroke-linecap': 'round',
+            'vector-effect': 'non-scaling-stroke'
+        }));
+    });
+
+    var latest = series.map(function(s) {
+        var last = s.values.length ? s.values[s.values.length - 1] : 0;
+        return s.label + ': ' + fmt(last);
+    }).join(' · ');
+
+    return E('div', {
+        'style': 'flex:1 1 260px;min-width:220px;border:1px solid rgba(127,127,127,0.25);' +
+                 'border-radius:4px;padding:0.45em 0.6em;'
+    }, [
+        E('div', { 'style': 'display:flex;justify-content:space-between;gap:0.5em;flex-wrap:wrap;font-size:90%' }, [
+            E('strong', {}, title),
+            E('span', { 'style': 'color:var(--text-color-medium,#555)' }, latest)
+        ]),
+        svg,
+        E('div', { 'style': 'display:flex;justify-content:space-between;color:var(--text-color-low,#888);font-size:80%' }, [
+            E('span', {}, fmt(min)),
+            E('span', {}, fmt(max))
+        ]),
+        E('div', { 'style': 'display:flex;gap:0.8em;flex-wrap:wrap;font-size:85%;margin-top:0.15em' },
+            series.map(function(s) {
+                return E('span', { 'style': 'color:' + s.color }, '● ' + s.label);
+            }))
+    ]);
+}
+
+function buildCharts(sid) {
+    var h = history[sid];
+    if (!h || !h.dl.length)
+        return null;
+
+    var throughput = buildMiniChart(
+        _('Throughput history'),
+        [
+            { label: _('DL achieved'), color: '#2b7de9', values: h.dl },
+            { label: _('UL achieved'), color: '#1a9e55', values: h.ul }
+        ],
+        fmtKbps, [0, 0]);
+
+    var owd = buildMiniChart(
+        _('OWD delta history'),
+        [
+            { label: _('DL'), color: '#2b7de9', values: h.owdDl },
+            { label: _('UL'), color: '#1a9e55', values: h.owdUl }
+        ],
+        function(v) { return v.toFixed(1) + ' ms'; }, [-5, 5]);
+
+    return E('div', { 'class': 'cbi-section', 'style': 'margin-top:0.5em' }, [
+        E('h3', {}, _('Live history') + ' (' + _('last') + ' ' + h.dl.length + ' ' + _('samples') + ')'),
+        E('div', { 'style': 'display:flex;gap:0.8em;flex-wrap:wrap' }, [ throughput, owd ])
+    ]);
+}
+
+/* ── Warnings ────────────────────────────────────────────────── */
+
+function buildWarnings(st, sid) {
+    var warnings = [];
+    function add(level, text) {
+        warnings.push({ level: level, text: text });
+    }
+
+    if (st.error)
+        add('error', _('Daemon error') + ': ' + st.error);
+
+    if (st.state === 'stall')
+        add('error', _('Link stall detected by the daemon.'));
+
+    if (st.bb_dl)
+        add('error', _('Bufferbloat detected on download.'));
+    if (st.bb_ul)
+        add('error', _('Bufferbloat detected on upload.'));
+
+    if (st.load_dl === 'high')
+        add('warn', _('High load on download.'));
+    if (st.load_ul === 'high')
+        add('warn', _('High load on upload.'));
+
+    if (st.avg_owd_dl_ms10 > 100)
+        add('warn', _('High download OWD delta') + ': ' + fmtOwd(st.avg_owd_dl_ms10));
+    if (st.avg_owd_ul_ms10 > 100)
+        add('warn', _('High upload OWD delta') + ': ' + fmtOwd(st.avg_owd_ul_ms10));
+
+    /* Perceived vs configured shaper discrepancy: if measured traffic
+     * clearly exceeds the configured shaper rate, shaping is likely not
+     * taking effect on that direction. */
+    if (st.shaper_dl_kbps > 0 && st.achieved_dl_kbps > st.shaper_dl_kbps * 1.2)
+        add('warn', _('Download achieved rate exceeds configured shaper') +
+            ': ' + fmtKbps(st.achieved_dl_kbps) + ' > ' + fmtKbps(st.shaper_dl_kbps));
+    if (st.shaper_ul_kbps > 0 && st.achieved_ul_kbps > st.shaper_ul_kbps * 1.2)
+        add('warn', _('Upload achieved rate exceeds configured shaper') +
+            ': ' + fmtKbps(st.achieved_ul_kbps) + ' > ' + fmtKbps(st.shaper_ul_kbps));
+
+    /* Qdisc fallback / unexpected kernel kind. */
+    if (st.cake_ul && st.cake_ul.kind) {
+        var wantMq = uci.get('antilag', sid, 'cake_mq') === '1';
+        if (wantMq && st.cake_ul.kind === 'cake')
+            add('warn', _('cake_mq requested but upload is using plain cake (fallback).'));
+        if (!wantMq && st.cake_ul.kind === 'cake_mq')
+            add('warn', _('Upload is using cake_mq although the option is disabled.'));
+    }
+
+    if (!st.cake_dl || !st.cake_ul)
+        add('warn', _('CAKE qdisc statistics unavailable for one or both directions.'));
+
+    if (!warnings.length)
+        return null;
+
+    return E('div', { 'class': 'cbi-section', 'style': 'margin-top:0.4em' },
+        warnings.map(function(w) {
+            var err = w.level === 'error';
+            return E('div', {
+                role: 'alert',
+                'style': 'padding:0.35em 0.55em;margin-bottom:0.3em;border-radius:3px;' +
+                         'border-left:4px solid ' + (err ? 'var(--error-color-medium,#c00)' : 'var(--warn-color-medium,#c07700)') + ';' +
+                         'background:rgba(127,127,127,0.08)'
+            }, (err ? '✖ ' : '⚠ ') + w.text);
+        }));
+}
+
 function loadCell(load, bb) {
     if (bb)
         return E('td', { 'class': 'td', 'style': 'color:var(--error-color-medium,#c00);font-weight:bold' },
@@ -321,7 +550,17 @@ function buildInstanceBlock(inst, withTins) {
             return wrap;
         }
 
+        recordHistory(inst.sid, st);
+
+        var warnings = buildWarnings(st, inst.sid);
+        if (warnings)
+            parts.push(warnings);
+
         parts.push(buildStatsTable(st));
+
+        var charts = buildCharts(inst.sid);
+        if (charts)
+            parts.push(charts);
 
         /*
          * The per-tin CAKE tables are opt-in: they dominate the status
@@ -329,12 +568,17 @@ function buildInstanceBlock(inst, withTins) {
          * "Show CAKE tin statistics" checkbox on the Antilag page.
          */
         if (withTins) {
-            if (st.cake_dl && st.cake_dl.tin_cnt)
+            var tinsAdded = false;
+            if (st.cake_dl && st.cake_dl.tin_cnt) {
                 parts.push(buildTinTable(_('Download') + ' (' + (st.dl_if || '') + ')', st.cake_dl));
-            if (st.cake_ul && st.cake_ul.tin_cnt)
+                tinsAdded = true;
+            }
+            if (st.cake_ul && st.cake_ul.tin_cnt) {
                 parts.push(buildTinTable(_('Upload') + ' (' + (st.ul_if || '') + ')', st.cake_ul));
+                tinsAdded = true;
+            }
 
-            if (parts.length === 1)
+            if (!tinsAdded)
                 parts.push(E('div', {
                     'style': 'color:var(--text-color-medium,#555);margin-top:0.5em'
                 }, _('CAKE per-tin statistics unavailable (qdisc not up).')));
