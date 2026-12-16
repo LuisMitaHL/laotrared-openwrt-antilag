@@ -727,7 +727,7 @@ static void fprint_tcp_tc_status(FILE *f, const autorate_t *ar)
         "    \"shadow\": %d,\n"
         "    \"delay_attribution\": %d,\n"
         "    \"ul_congest_ack_share\": %d,\n"
-        "    \"ack_priority\": 0x%x,\n"
+        "    \"ack_priority\": %u,\n"
         "    \"blamed\": \"%s\",\n"
         "    \"packets\": %llu,\n"
         "    \"bytes\": %llu,\n"
