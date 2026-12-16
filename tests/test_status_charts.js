@@ -149,4 +149,21 @@ assert.strictEqual(parts.reflectors[0].children[0].tag, 'div');
 var titled = exposed.buildReflectorTable(tabSt, true);
 assert.strictEqual(titled.children[0].tag, 'h3');
 
+/* Phase 5 TCP/TC stats block: disabled notice and enabled metrics table. */
+tabSt.tcp_tc = { enabled: 0, ok: 0 };
+parts = exposed.buildInstanceParts({ sid: 'wan', exists: true, status: tabSt }, false);
+var closed = parts.main.filter(function(n) { return n.attrs && n.attrs.id === 'antilag_tcp_tc_section_wan'; })[0];
+assert(closed && closed.children[1].children[0].indexOf('Disabled') >= 0);
+tabSt.tcp_tc = {
+    enabled: 1, ok: 1, shadow: 1, delay_attribution: 1,
+    ul_congest_ack_share: 0, blamed: 'dl', ack_priority: 0,
+    packets: 100, bytes: 12345, tcp_packets: 50,
+    pure_ack_packets: 10, pure_ack_bytes: 500, rtt_samples: 3,
+    rtt_avg_us: 25000, rtt_min_us: 20000, rtt_max_us: 30000, rtt_last_us: 24000
+};
+parts = exposed.buildInstanceParts({ sid: 'wan', exists: true, status: tabSt }, false);
+var open = parts.main.filter(function(n) { return n.attrs && n.attrs.id === 'antilag_tcp_tc_section_wan'; })[0];
+assert(open && open.children.length === 2);
+assert.strictEqual(open.children[1].children[0].children.length, 7);
+
 console.log('test_status_charts: ok');

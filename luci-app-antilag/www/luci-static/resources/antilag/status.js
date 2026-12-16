@@ -561,6 +561,112 @@ function buildStatsTable(st) {
     ]);
 }
 
+function fmtTcpTcUs(us) {
+    var v = Number(us) || 0;
+    if (v >= 1000)
+        return (v / 1000).toFixed(2) + ' ms';
+    return v + ' µs';
+}
+
+function tcpTcBlamedLabel(blamed) {
+    if (blamed === 'dl')
+        return _('Download');
+    if (blamed === 'ul')
+        return _('Upload');
+    return _('None');
+}
+
+/*
+ * buildTcpTcBlock – Phase 5 TCP/TC BPF observer and attribution stats.
+ * Always rendered when the daemon reports a tcp_tc object so users can
+ * confirm whether the opt-in Phase 5 features are active and what they
+ * observe; a disabled observer shows a compact status note instead of
+ * empty counters.
+ */
+function buildTcpTcBlock(st, sid) {
+    var t = st.tcp_tc;
+    if (!t)
+        return null;
+
+    var title = E('h3', {}, _('Phase 5 – TCP/TC BPF'));
+    var wrapAttrs = {
+        'class': 'cbi-section',
+        'id': 'antilag_tcp_tc_section' + (sid ? '_' + sid : ''),
+        'style': 'margin-top:0.5em'
+    };
+
+    if (!t.enabled) {
+        return E('div', wrapAttrs, [
+            title,
+            E('div', {
+                'style': 'color:var(--text-color-medium,#555)'
+            }, _('Disabled (all Phase 5 TCP/TC options are off).'))
+        ]);
+    }
+
+    var features = [];
+    if (t.shadow)
+        features.push(_('Shadow observer'));
+    if (t.delay_attribution)
+        features.push(_('Delay attribution'));
+    if (t.ul_congest_ack_share)
+        features.push(_('Upload TCP ACK prioritization'));
+
+    var ackPriority = (Number(t.ack_priority) >>> 0).toString(16);
+    var rttSamples = Number(t.rtt_samples) || 0;
+    var statusText = t.ok ? _('Attached') : _('Unavailable (echo fallback)');
+    var statusColor = t.ok
+        ? 'color:var(--success-color-medium,#1a7f1a)'
+        : 'color:var(--warn-color-medium,#c07700)';
+    var statusValue = E('span', {
+        'style': 'font-weight:bold;' + statusColor
+    }, statusText);
+
+    function pair(label, value) {
+        return [
+            E('th', { 'class': 'th', 'style': 'text-align:left;width:24%' }, label),
+            E('td', { 'class': 'td', 'style': 'width:26%' }, value)
+        ];
+    }
+
+    var rows = [
+        E('tr', { 'class': 'tr table-titles' }, [
+            E('th', { 'class': 'th', 'style': 'text-align:left' }, _('Metric')),
+            E('th', { 'class': 'th', 'style': 'text-align:left' }, _('Value')),
+            E('th', { 'class': 'th', 'style': 'text-align:left' }, _('Metric')),
+            E('th', { 'class': 'th', 'style': 'text-align:left' }, _('Value'))
+        ]),
+        E('tr', { 'class': 'tr' }, pair(_('Status'), statusValue).concat(
+            pair(_('Features'), features.length ? features.join(', ') : _('None')))),
+        E('tr', { 'class': 'tr' }, pair(_('Blamed direction'),
+            tcpTcBlamedLabel(t.blamed)).concat(pair(_('ACK priority'),
+            t.ul_congest_ack_share || Number(t.ack_priority) ? '0x' + ackPriority : '—'))),
+        E('tr', { 'class': 'tr' }, pair(_('Packets / bytes'),
+            fmtPkts(t.packets || 0) + ' / ' + fmtBytes(t.bytes || 0)).concat(
+            pair(_('TCP packets'), fmtPkts(t.tcp_packets || 0)))),
+        E('tr', { 'class': 'tr' }, pair(_('Pure ACK packets / bytes'),
+            fmtPkts(t.pure_ack_packets || 0) + ' / ' + fmtBytes(t.pure_ack_bytes || 0)).concat(
+            pair(_('RTT samples'), fmtPkts(rttSamples)))),
+        E('tr', { 'class': 'tr' }, pair(_('RTT average'),
+            rttSamples ? fmtTcpTcUs(t.rtt_avg_us) : '—').concat(
+            pair(_('RTT minimum'), rttSamples ? fmtTcpTcUs(t.rtt_min_us) : '—'))),
+        E('tr', { 'class': 'tr' }, pair(_('RTT maximum'),
+            rttSamples ? fmtTcpTcUs(t.rtt_max_us) : '—').concat(
+            pair(_('RTT last'), rttSamples ? fmtTcpTcUs(t.rtt_last_us) : '—')))
+    ];
+
+    var children = [title];
+    if (!t.ok && t.reason) {
+        children.push(E('div', {
+            'style': 'margin-bottom:0.4em;color:var(--warn-color-medium,#c07700)'
+        }, _('Reason') + ': ' + t.reason));
+    }
+    children.push(E('div', { 'style': 'overflow-x:auto' }, [
+        E('table', { 'class': 'table', 'style': 'min-width:560px' }, rows)
+    ]));
+    return E('div', wrapAttrs, children);
+}
+
 /*
  * buildTinTable – live per-tin CAKE statistics (tc -s qdisc show style)
  * for one direction. Data comes from the kernel via the daemon's status
@@ -854,6 +960,10 @@ function buildInstanceParts(inst, withTins) {
             parts.main.push(warnings);
 
         parts.main.push(buildStatsTable(st));
+
+        var tcpTc = buildTcpTcBlock(st, inst && inst.sid);
+        if (tcpTc)
+            parts.main.push(tcpTc);
 
         if (st.ping_type || st.ping_dscp !== undefined) {
             var probe = st.ping_type === 'timestamp'

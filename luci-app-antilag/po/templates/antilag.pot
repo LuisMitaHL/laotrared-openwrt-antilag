@@ -1,7 +1,27 @@
+# SOME DESCRIPTIVE TITLE.
+# Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
+# This file is distributed under the same license as the PACKAGE package.
+# FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
+#
+#, fuzzy
 msgid ""
-msgstr "Content-Type: text/plain; charset=UTF-8"
+msgstr ""
+"Project-Id-Version: PACKAGE VERSION\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-16 15:47-0400\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:130
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:649
+msgid "0 – default (unmarked)"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:269
 msgid ""
 "<strong>Dynamic</strong> (default): continuously measures latency against "
 "reflectors and adapts the download/upload shaper rates. Runs as a daemon."
@@ -12,31 +32,59 @@ msgid ""
 "conflicting with another QoS tool."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:562
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:916
 msgid ""
 "A reflector is counted as non-responsive if it has not replied within this "
 "time."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:309
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:580
 msgid "ACK Filter"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:294
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:1024
+msgid "ACK Filtering, AQM & Queue"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:642
+msgid "ACK priority"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:652
+msgid "AF11 (10)"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:653
+msgid "AF21 (18)"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:654
+msgid "AF31 (26)"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:655
+msgid "AF41 (34) – multimedia"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:565
 msgid "ATM – 48-byte cell rounding (ADSL)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:289
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:560
 msgid "ATM/PTM Cell Compensation"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:200
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:448
 msgid ""
 "Achieved-rate threshold below which a direction counts as idle. Below it the "
 "rate decays back toward base and the sleep function may pause pinging."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:74
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:775
+msgid "Active"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:204
 msgid ""
 "Adaptive CAKE shaper – automatically adjusts download and upload bandwidth "
 "based on measured one-way delay (OWD). Standalone operation: no sqm-scripts "
@@ -46,258 +94,409 @@ msgid ""
 "live changes (the sqm-scripts model)."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:155
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:1039
+msgid "Adaptive Rate Factors & EWMA"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:370
 msgid "Adjust Download Shaper"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:161
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:376
 msgid "Adjust Upload Shaper"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:98
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:231
 msgid "Advanced"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:315
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:586
 msgid "Aggressive"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:156
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:371
 msgid ""
 "Allow the daemon to actively change the download shaper rate. Disable to "
 "hold the download qdisc at its base rate and only measure (for example when "
 "another tool owns download shaping)."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:162
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:377
 msgid ""
 "Allow the daemon to actively change the upload shaper rate. Disable to hold "
 "the upload qdisc at its base rate and only measure."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:251
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:73
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:1029
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:1049
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:203
 #: luci-app-antilag/www/luci-static/resources/view/status/include/75_antilag.js:12
-#: root/usr/share/luci/menu.d/luci-app-antilag.json:3
 msgid "Antilag"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:92
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:225
 msgid "Antilag instance"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:409
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:458
+msgid ""
+"Apply framing overhead, minimum packet unit and ATM/PTM cell compensation "
+"matching your WAN link type. Choose <strong>custom</strong> to use the "
+"explicit overhead, MPU and cell compensation fields below."
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:715
 msgid "At or above this average OWD delta, rate decreases at maximum speed."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:398
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:704
 msgid "At or below this average OWD delta, rate increases at maximum speed."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:150
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:849
+msgid ""
+"Attach a passive TC BPF observer to the WAN interface to count TCP packets, "
+"pure ACKs and header-inferred TCP RTT samples. Does not change shaping. "
+"Falls back cleanly if TC BPF is unavailable. Off by default."
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:617
+msgid "Attached"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:684
 msgid "Avg Delay"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:149
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:683
 msgid "Backlog"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:122
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:313
 msgid "Base Download Rate (kbps)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:134
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:326
 msgid "Base Upload Rate (kbps)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:424
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:736
+msgid "Baseline DL / UL"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:730
 msgid "Baseline EWMA α (decrease)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:419
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:725
 msgid "Baseline EWMA α (increase)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:167
-msgid ""
-"Bind the ICMP measurement socket to this interface (typically the same as "
-"the Upload Interface). Required for multi-WAN: without it, policy routing "
-"(mwan3) may send reflector pings out an arbitrary WAN and corrupt the per-"
-"WAN measurement. Leave empty to follow the routing table (single-WAN)."
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:1006
+msgid "Baseline Rates"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:329
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:392
+msgid ""
+"Bind the ICMP measurement socket to the Upload Interface (same value as "
+"above). Required for multi-WAN: without it, policy routing (mwan3) may send "
+"reflector pings out an arbitrary WAN and corrupt the per-WAN measurement. "
+"Leave unchecked to follow the routing table (single-WAN)."
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:641
+msgid "Blamed direction"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:600
 msgid ""
 "Break large GSO/GRO segment groups into individual packets before "
 "scheduling. Strongly recommended – improves per-packet latency on high-"
 "throughput links."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:88
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:141
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:514
 msgid "Bufferbloat"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:479
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:1040
+msgid "Bufferbloat Detection & Sleep"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:785
 msgid "Bufferbloat Detection Threshold"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:474
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:780
 msgid "Bufferbloat Detection Window"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:489
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:795
 msgid "Bufferbloat Refractory Period (ms)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:97
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:456
+msgid "Bufferbloat detected on download."
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:458
+msgid "Bufferbloat detected on upload."
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:612
+msgid "CAKE Memory Limit (KiB)"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:230
 msgid "CAKE Qdisc"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:264
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:1004
 msgid "CAKE per-tin statistics unavailable (qdisc not up)."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:172
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:490
+msgid "CAKE qdisc statistics unavailable for one or both directions."
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:706
 msgid "CAKE tin stats"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:319
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:590
 msgid ""
 "CAKE's internal AQM target RTT. <code>0</code> = use CAKE default (100 ms). "
 "Lower values improve latency on very fast links; higher values suit high-"
 "latency paths."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:175
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:651
+msgid "CS1 (8) – low priority"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:656
+msgid "CS6 (48) – network control"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:709
 msgid "Capacity estimate"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:199
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:1137
+msgid "Configuration"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:68
+msgid "Configuration is valid."
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:72
+msgid "Configuration validation failed:"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:447
 msgid "Connection Active Threshold (kbps)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:524
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:878
 msgid "Connection Stall Rate Threshold (kbps)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:112
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:377
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:385
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:393
+msgid "DL"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:539
 msgid "DL Actual"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:408
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:714
 msgid "DL Avg OWD Max Adjust-Down Threshold (ms)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:397
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:703
 msgid "DL Avg OWD Max Adjust-Up Threshold (ms)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:386
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:692
 msgid "DL Delay Threshold (ms)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:113
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:540
 msgid "DL Load"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:111
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:538
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:819
 msgid "DL Shaped"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:268
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:367
+msgid "DL achieved"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:369
+msgid "DL shaper"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:539
 msgid "DSCP Wash (Upload)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:550
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:643
+msgid ""
+"DSCP value applied to outgoing ICMP probe packets (IP_TOS). Useful to "
+"classify or prioritise measurement traffic with CAKE and firewall rules. The "
+"UCI option also accepts any numeric DSCP value 0–63 and the standard names "
+"(af11, af41, cs6, …). <strong>0 (default)</strong> leaves the socket default."
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:421
+msgid "Daemon error"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:823
 msgid "Debug CAKE Statistics Reads"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:494
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:800
 msgid "Decay Refractory Period (ms)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:429
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:1038
+msgid "Delay Thresholds & Adjustment"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:611
+msgid "Delay attribution"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:735
 msgid "Delta EWMA α"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:210
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:481
 msgid "Determines how packets are sorted into CAKE tins for prioritisation."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:276
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:1042
+msgid "Diagnostics & Logging"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:1021
 msgid "Disabled"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:390
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:603
+msgid "Disabled (all Phase 5 TCP/TC options are off)."
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:1173
 msgid ""
 "Display the live per-tin CAKE qdisc counters (threshold, sent, dropped, ECN "
 "marks, backlog and average delay) below each instance. Hidden by default."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:257
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:573
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:993
 msgid "Download"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:149
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:352
 msgid "Download Interface"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:147
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:474
+msgid "Download achieved rate exceeds configured shaper"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:681
 msgid "Dropped"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:139
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:278
 msgid "Dynamic – adaptive CAKE (OWD-driven)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:148
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:682
 msgid "ECN Marks"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:108
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:657
+msgid "EF (46) – expedited forwarding"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:840
+msgid ""
+"Emit a compact M JSON record once at startup and a compact C record every 5 "
+"seconds to syslog: shaper/achieved rates, OWD, load, CAKE tin totals and "
+"aggregate TCP socket statistics (no addresses or ports). Off by default; "
+"intended for analysis captures."
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:831
+msgid ""
+"Emit compact single-line JSON records (D, S, L, R, U tags) to syslog for "
+"each dynamic instance: ping data, shaper changes, load transitions, "
+"reflector events and a 5s summary. D is emitted per ping reply, so this can "
+"still be noisy. Off by default; intended for analysis captures."
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:262
 msgid "Enable"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:499
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:805
 msgid "Enable Sleep on Sustained Idle"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:323
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:1017
 msgid "Enabled – not applied (waiting for interface)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:274
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:1018
 msgid "Enabled – not running"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:512
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:818
 msgid "Enforce Min Rates on Idle / Stall"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:219
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:490
 msgid ""
 "Fallback isolation mode used for both DL and UL when the direction-specific "
 "options below are not set."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:218
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:640
+msgid "Features"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:1022
+msgid "Flow Isolation"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:489
 msgid "Flow Isolation (shared default)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:230
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:501
 msgid "Flow Isolation – Download (IFB/ingress)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:246
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:517
 msgid "Flow Isolation – Upload (WAN/egress)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:485
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:791
 msgid ""
 "Fraction of current shaper rate above which load is \"high\" (e.g. 0.75)."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:276
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:547
 msgid ""
 "Framing overhead added to each packet before rate accounting. Common values: "
 "<code>0</code> = Ethernet/plain, <code>8</code> = PPPoE over PTM (VDSL2), "
@@ -307,76 +506,108 @@ msgid ""
 "throughput, so when in doubt err on the high side."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:96
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:229
 msgid "General"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:529
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:883
 msgid "Global Ping Response Timeout (s)"
 msgstr ""
 
-#: root/usr/share/rpcd/acl.d/luci-app-antilag.json:3
-msgid "Grant access for luci-app-antilag"
-msgstr ""
-
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:290
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:561
 msgid ""
 "Hardware-layer cell-size rounding. Use instead of (or in addition to) "
 "overhead for DSL links with cell-based framing."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:556
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:910
 msgid "Health Check Interval (s)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:484
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:1077
+msgid "Health Checks & Deadlines"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:141
+msgid "High"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:790
 msgid "High Load Threshold (fraction)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:507
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:466
+msgid "High download OWD delta"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:461
+msgid "High load on download."
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:463
+msgid "High load on upload."
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:468
+msgid "High upload OWD delta"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:1131
+msgid "History"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:813
 msgid ""
 "How long both directions must stay below the connection-active threshold "
 "before the sleep function pauses the pingers."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:369
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:674
 msgid "How many reflectors to ping concurrently."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:480
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:786
 msgid ""
 "How many samples in the window must show delay before bufferbloat is "
 "declared."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:542
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:896
 msgid "How often achieved DL/UL rates are sampled from sysfs."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:582
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:936
 msgid "How often active reflectors are compared against spare candidates."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:557
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:911
 msgid "How often each reflector is checked for missed responses."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:547
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:901
 msgid ""
 "How often the WAN interface is checked for presence. If it disappears (e.g. "
 "a PPPoE/DHCP reconnect), shaping and pinging are paused and recreated "
 "automatically when it returns."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:351
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:970
+msgid "ICMP Echo (type 8)"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:638
 msgid "ICMP Echo (type 8) – RTT/2, symmetric estimate"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:352
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:970
+msgid "ICMP Timestamp (type 13)"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:639
 msgid "ICMP Timestamp (type 13) – true per-direction OWD"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:340
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:627
 msgid ""
 "ICMP packet type used for OWD measurement.<br><strong>ICMP Echo (type 8)</"
 "strong>: measures RTT; OWD = RTT/2. Works against any host. Assumes "
@@ -388,44 +619,51 @@ msgid ""
 "target=\"_blank\">timestamp-reflectors</a>."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:381
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:687
 msgid ""
 "ICMP ping targets. The first <em>N</em> (= Number of Active Pingers) are "
 "active; the rest are spares for automatic replacement."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:218
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:353
 msgid ""
 "IFB interface that carries shaped ingress traffic (<code>ifb-wan</code> when "
-"the upload interface is <code>wan</code>). Generated automatically from the "
-"Upload Interface and created by the daemon at startup if it does not exist."
+"the upload interface is <code>wan</code>). Names longer than the "
+"kernel&apos;s 15-character interface-name limit (e.g. for long pppoe "
+"interfaces) are shortened automatically. Generated at startup by the daemon "
+"if it does not exist."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:103
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:141
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:529
 msgid "Idle"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:506
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:812
 msgid "Idle Sleep Threshold (s)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:525
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:879
 msgid "If both DL and UL are below this while pings time out, declare a stall."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:86
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:1005
+msgid "Instance & Interface"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:219
 msgid "Instances"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:546
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:900
 msgid "Interface Up-Check Interval (s)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:214
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:821
 msgid "Interfaces"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:231
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:502
 msgid ""
 "Isolation for the IFB ingress qdisc. For asymmetric links, <strong>dual-"
 "dsthost</strong> is often better: it isolates per destination (local host), "
@@ -433,7 +671,7 @@ msgid ""
 "Leave at \"-1 (use shared default)\" to inherit from the setting above."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:247
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:518
 msgid ""
 "Isolation for the WAN egress qdisc. For asymmetric links, <strong>dual-"
 "srchost</strong> is often better: it isolates per source (local host), "
@@ -441,203 +679,335 @@ msgid ""
 "\"-1 (use shared default)\" to inherit from the setting above."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:425
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:650
+msgid "LE (1) – lower-effort"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:731
 msgid "Large value → fast relaxation when OWD drops (0.9 = fast)."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:455
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:761
 msgid ""
 "Largest multiplier applied when increasing the rate under high load (e.g. "
 "1.04 = +4% per adjustment). Applied in full while the average OWD delta is "
 "at or below the adjust-up threshold."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:618
-msgid "Live Status"
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:779
+msgid "Last global reply"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:551
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:740
+msgid "Last reply"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:1021
+msgid "Link Layer & Classification"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:457
+msgid "Link Layer Preset"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:424
+msgid "Link stall detected by the daemon."
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:400
+msgid "Live history"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:391
+msgid "Load history"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:1113
+msgid "Loading…"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:839
+msgid "Log 5s Compact Diagnostic Census"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:830
+msgid "Log Compact Diagnostic Records"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:824
 msgid ""
 "Log a line whenever live CAKE per-tin statistics cannot be read from the "
 "kernel (errno and tin count). Enable for a debugging session, then disable. "
 "Off by default."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:181
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:141
+msgid "Low"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:429
 msgid ""
 "Lower hard floor for the download rate. The shaper is never reduced below "
 "this, even under sustained bufferbloat. Set it to the lowest bufferbloat-"
 "free download rate you have observed."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:190
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:438
 msgid ""
 "Lower hard floor for the upload rate. The shaper is never reduced below "
 "this, even under sustained bufferbloat. Set it to the lowest bufferbloat-"
 "free upload rate you have observed."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:109
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:865
+msgid ""
+"Mark pure uplink TCP ACKs into CAKE's latency-sensitive tin so "
+"acknowledgements are not starved during upload bufferbloat. Requires the TC "
+"BPF object; off by default."
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:263
 msgid ""
 "Master switch for this instance. When off, the daemon does not start and no "
 "CAKE qdisc is installed for this WAN pair."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:184
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:432
 msgid "Max Download Rate (kbps)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:441
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:747
 msgid "Max Rate Down Factor (bufferbloat)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:454
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:760
 msgid "Max Rate Up Factor (high load)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:193
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:441
 msgid "Max Upload Rate (kbps)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:442
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:748
 msgid "Maximum multiplier on severe bufferbloat (e.g. 0.75 = −25%)."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:177
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:1037
+msgid "Measurement Probes"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:975
+msgid "Measurement probes"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:711
 msgid "Memory"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:180
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:634
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:636
+msgid "Metric"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:428
 msgid "Min Download Rate (kbps)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:436
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:742
 msgid "Min Rate Down Factor (bufferbloat)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:446
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:752
 msgid "Min Rate Up Factor (high load)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:189
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:437
 msgid "Min Upload Rate (kbps)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:298
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:569
 msgid "Minimum Packet Unit (bytes)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:437
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:743
 msgid "Minimum multiplier on bufferbloat (e.g. 0.99 = −1%)."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:577
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:931
 msgid "Minimum time between automatic replacements. Default: 3600 (1 hour)."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:490
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:796
 msgid "Minimum time between consecutive rate-down adjustments."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:495
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:801
 msgid "Minimum time between idle/low-load rate adjustments."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:571
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:925
 msgid "Misbehaving Detection Threshold"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:566
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:920
 msgid "Misbehaving Detection Window (checks)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:572
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:926
 msgid ""
 "Missed responses within the window required to trigger automatic replacement."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:129
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:268
 msgid "Mode"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:314
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:585
 msgid "Moderate filtering"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:462
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:768
 msgid ""
 "Multiplier used to step the rate back down toward the base rate when load is "
 "low or idle (e.g. 0.99 = −1% per adjustment)."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:468
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:774
 msgid ""
 "Multiplier used to step the rate back up toward the base rate when the "
 "current rate is below base and load is low (e.g. 1.01 = +1% per adjustment)."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:262
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:533
 msgid "NAT-Aware Flow Hashing"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:299
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:430
+msgid "No ICMP responses from reflectors within the timeout."
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:427
+msgid "No active reflectors are configured or running."
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:1077
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:1079
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:1080
 msgid "No antilag instances configured."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:293
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:1118
+msgid "No live history available for any instance."
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:1115
+msgid "No reflector diagnostics available for any instance."
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:433
+msgid "No reflector response for"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:784
+msgid "No reflector response yet"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:437
+msgid ""
+"No spare reflectors configured; unhealthy reflectors cannot be replaced."
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:576
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:640
+msgid "None"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:564
 msgid "None (default – Ethernet / PTM with overhead)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:368
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:673
 msgid "Number of Active Pingers"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:475
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:781
 msgid "Number of consecutive ping samples examined for delay."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:518
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:872
 msgid ""
 "Number of missed ping rounds (per-reflector intervals) without any reflector "
 "response before the connection is declared stalled. The stall state is shown "
 "in the live status block."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:586
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:940
 msgid "OWD Baselines Sum Delta Threshold (ms)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:114
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:541
 msgid "OWD DL Δ"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:591
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:945
 msgid "OWD EWMA Delta Threshold (ms)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:118
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:545
 msgid "OWD UL Δ"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:387
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:383
+msgid "OWD baseline history"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:737
+msgid "OWD delta DL / UL"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:693
 msgid "OWD delta above this counts as a bufferbloat event for download."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:392
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:698
 msgid ""
 "OWD delta above this counts as a bufferbloat event for upload. The upload "
 "counterpart of the DL delay threshold."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:313
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:375
+msgid "OWD delta history"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:584
 msgid "Off (default)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:295
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:739
+msgid "Offences"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:452
+msgid "One or more reflectors are missing most health checks."
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:444
+msgid "One or more reflectors have not replied for over 30 s."
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:1023
+msgid "Overhead & Marking"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:566
 msgid "PTM – 64-byte expansion (VDSL2 alternative)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:299
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:644
+msgid "Packets / bytes"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:570
 msgid ""
 "Packets shorter than this are padded before rate accounting. <code>0</code> "
 "= disabled (CAKE default). Accounting for very small packets matters on "
@@ -645,7 +1015,7 @@ msgid ""
 "code> is a common safe value for Ethernet-based links."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:356
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:661
 msgid ""
 "Path to a plain-text file of reflector IP addresses, one per line (lines "
 "starting with <code>#</code> are ignored). When set, overrides the "
@@ -656,181 +1026,276 @@ msgid ""
 "blank to use the Reflectors list."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:500
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:806
 msgid ""
 "Pause the active pingers after the link has been idle for the sustained-idle "
 "threshold. Saves CPU and ICMP traffic; pinging resumes automatically when "
 "traffic returns."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:263
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:534
 msgid ""
 "Peek inside NAT/masquerade to correctly identify flows by their real source "
 "address. Strongly recommended for home routers doing SNAT."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:275
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:546
 msgid "Per-Packet Overhead (bytes)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:166
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:591
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:1043
+msgid "Phase 5 – TCP/TC BPF"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:391
 msgid "Ping Bind Interface"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:374
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:642
+msgid "Ping DSCP Marking"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:679
 msgid "Ping Interval (s)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:339
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:626
 msgid "Ping Type"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:38
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:864
+msgid "Prioritize Uplink TCP ACKs"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:647
+msgid "Pure ACK packets / bytes"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:116
+#, javascript-format
 msgid "RPC error: %s"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:461
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:650
+msgid "RTT average"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:655
+msgid "RTT last"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:653
+msgid "RTT maximum"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:652
+msgid "RTT minimum"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:649
+msgid "RTT samples"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:1007
+msgid "Rate Bounds & Idle Detection"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:767
 msgid "Rate Down Factor (low load)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:541
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:895
 msgid "Rate Monitor Interval (ms)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:467
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:773
 msgid "Rate Up Factor (low load)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:581
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:662
+msgid "Reason"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:735
+msgid "Reflector"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:935
 msgid "Reflector Comparison Interval (s)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:99
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:232
 msgid "Reflector Health"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:576
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:930
 msgid "Reflector Replacement Interval (s)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:380
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:788
+msgid "Reflector health"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:686
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:1125
 msgid "Reflectors"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:355
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:660
 msgid "Reflectors File"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:587
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:941
 msgid ""
-"Replace a reflector if its OWD baseline sum exceeds a spare's by more than "
-"this."
+"Replace a reflector if its OWD baseline sum exceeds the best known spare's "
+"by more than this."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:592
-msgid "Replacement threshold based on the OWD-delta EWMA."
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:946
+msgid ""
+"Replace a reflector if its OWD-delta EWMA sum exceeds the best known spare's "
+"by more than this."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:561
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:1078
+msgid "Replacement & Comparison"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:777
+msgid "Replacements"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:738
+msgid "Replies / missed"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:915
 msgid "Response Deadline (s)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:611
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:1107
 msgid "Restart"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:103
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:529
 msgid "Running"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:270
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:1011
 msgid "Running – status parse error"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:272
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:1013
 msgid "Running – status unreadable"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:537
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:891
 msgid "Seconds to pause after start before adjusting rates."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:146
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:680
 msgid "Sent"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:32
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:99
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:109
+#, javascript-format
 msgid "Service %s failed."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:31
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:92
+#, javascript-format
 msgid "Service %s successful."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:602
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:1104
 msgid "Service Control"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:385
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:191
+msgid "Service restart failed."
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:609
+msgid "Shadow observer"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:1008
+msgid "Shaper Control & Measurement"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:1169
 msgid "Show CAKE tin statistics"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:567
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:921
 msgid "Sliding window size for counting missed-response events per reflector."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:420
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:726
 msgid "Small value → slow upward tracking (0.001 = very slow)."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:447
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:753
 msgid ""
 "Smallest multiplier applied when increasing the rate under high load. The "
 "increase scales down toward this value as the average OWD delta approaches "
 "the delay threshold (1.0 = no increase at the limit)."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:430
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:736
 msgid ""
 "Smoothing factor for the OWD delta above baseline. This smoothed value "
 "scales how hard the rate is reduced on bufferbloat. Small = steadier and "
 "slower to react; large = reacts faster to spikes."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:328
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:776
+msgid "Spare"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:599
 msgid "Split GSO Super-Packets"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:103
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:529
 msgid "Stall"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:517
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:871
 msgid "Stall Detection Threshold (missed pings)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:609
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:1041
+msgid "Stall Protection & Timers"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:1105
 msgid "Start"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:536
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:890
 msgid "Startup Wait (s)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:220
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:827
 msgid "Static"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:140
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:279
 msgid "Static – fixed target rate (sqm-scripts style)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:110
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:188
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:537
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:639
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:798
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:818
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:1119
 msgid "Status"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:152
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:314
 msgid ""
 "Steady-state download rate held when the link is idle or lightly loaded, and "
 "the value the algorithm decays back to. Set it to your measured download "
@@ -841,7 +1306,7 @@ msgid ""
 "shaping target."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:166
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:327
 msgid ""
 "Steady-state upload rate held when the link is idle or lightly loaded, and "
 "the value the algorithm decays back to. Set it to your measured upload speed "
@@ -851,95 +1316,163 @@ msgid ""
 "<strong>Static</strong> mode this is simply the fixed upload shaping target."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:610
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:1106
 msgid "Stop"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:269
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:540
 msgid ""
 "Strip DSCP markings on egress (upload to ISP) so the carrier cannot exploit "
 "your internal QoS markings. Applied to the WAN qdisc only; download markings "
 "are preserved for local use."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:310
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:581
 msgid ""
 "Suppress redundant TCP ACKs on the upload path to recover capacity on "
 "asymmetric connections. Off by default (safest)."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:318
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:646
+msgid "TCP packets"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:493
+msgid "TCP/TC BPF unavailable (echo fallback)"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:856
+msgid "TCP/TC Delay Attribution"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:848
+msgid "TCP/TC Shadow Observer"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:589
 msgid "Target RTT (ms)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:145
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:679
 msgid "Threshold"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:375
-msgid "Time between pings to each individual reflector."
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:365
+msgid "Throughput history"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:144
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:680
+msgid ""
+"Time between pings to each individual reflector (total ping rate is Number "
+"of Active Pingers / interval)."
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:678
 msgid "Tin"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:209
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:480
 msgid "Traffic Classification"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:116
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:606
+msgid ""
+"Try the multiqueue \"cake_mq\" qdisc on the WAN upload path. Falls back "
+"automatically to plain \"cake\" when the kernel does not provide cake_mq. "
+"Download shaping always uses plain cake."
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:378
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:386
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:394
+msgid "UL"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:543
 msgid "UL Actual"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:413
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:719
 msgid "UL Avg OWD Max Adjust-Down Threshold (ms)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:402
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:708
 msgid "UL Avg OWD Max Adjust-Up Threshold (ms)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:391
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:697
 msgid "UL Delay Threshold (ms)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:117
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:544
 msgid "UL Load"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:115
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:542
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:820
 msgid "UL Shaped"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:530
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:368
+msgid "UL achieved"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:370
+msgid "UL shaper"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:884
 msgid ""
 "Ultimate no-response guard: if no reflector has replied for this long, the "
 "connection is treated as down and the shaper rates are dropped to their "
 "minimums. Default: 10."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:259
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:617
+msgid "Unavailable (echo fallback)"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:575
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:997
 msgid "Upload"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:115
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:290
 msgid "Upload Interface"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:414
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:613
+msgid "Upload TCP ACK prioritization"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:477
+msgid "Upload achieved rate exceeds configured shaper"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:720
 msgid ""
 "Upload counterpart of the adjust-down threshold: at or above this average "
 "OWD delta, the upload rate is reduced at maximum severity."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:403
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:709
 msgid ""
 "Upload counterpart of the adjust-up threshold: at or below this average OWD "
 "delta, the upload rate increases at maximum speed."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:185
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:486
+msgid "Upload is using cake_mq although the option is disabled."
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:613
+msgid ""
+"Upper bound for CAKE queue memory in KiB. <code>0</code> uses the CAKE "
+"default. Raise it on high-bandwidth links with many flows if packets are "
+"dropped for lack of memory."
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:433
 msgid ""
 "Upper ceiling for the download rate. Under high load the algorithm ramps up "
 "toward this and backs off when latency rises. Set it to the maximum your "
@@ -947,108 +1480,219 @@ msgid ""
 "latency."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:194
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:442
 msgid ""
 "Upper ceiling for the upload rate. Under high load the algorithm ramps up "
 "toward this and backs off when latency rises. Set it to the maximum your "
 "link can deliver, or slightly below to keep latency tighter."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:119
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:546
 msgid "Uptime"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:160
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:605
+msgid "Use Multiqueue CAKE (cake_mq) on Upload"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:857
+msgid ""
+"Use fresh TCP timestamp samples and CAKE per-direction delay to decide which "
+"direction is bloated; only the blamed direction down-adjusts. Falls back to "
+"echo OWD when TCP coverage is insufficient. Off by default."
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:135
+msgid "Validate"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:126
+msgid "Validate the saved configuration for all enabled instances"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:61
+#, javascript-format
+msgid "Validation RPC error: %s"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:635
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:637
+msgid "Value"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:291
 msgid ""
 "WAN-facing interface for egress shaping, chosen from the available devices "
 "(e.g. <code>wan</code>). Must be unique per instance. The download IFB "
-"interface is generated from this value as <code>ifb-&lt;interface&gt;</code>."
+"interface is generated from this value as <code>ifb-&lt;interface&gt;</"
+"code>; names longer than the kernel&apos;s 15-character interface-name limit "
+"are shortened automatically."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:513
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:819
 msgid ""
 "When enabled, the shaper will not drop below the configured minimum rates."
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:214
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:485
 msgid "besteffort – single tin, no prioritisation"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:212
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:474
+msgid "bridged-llcsnap – 32 bytes overhead, ATM cells"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:469
+msgid "bridged-ptm – 22 bytes overhead, PTM cells"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:475
+msgid "bridged-vcmux – 24 bytes overhead, ATM cells"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:398
+msgid "browser"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:484
+msgid "cake_mq requested but upload is using plain cake (fallback)."
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:463
+msgid "custom – use the explicit fields below"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:398
+msgid "daemon"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:483
 msgid ""
 "diffserv4 – 4 tins: Bulk / Best-Effort / Streaming / Voice (recommended)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:213
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:484
 msgid "diffserv8 – 8 tins mapped to DSCP CS0–CS7"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:224
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:256
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:467
+msgid "docsis – 18 bytes overhead, 64-byte MPU"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:495
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:527
 msgid "dual-dsthost – per dst host + flow"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:239
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:510
 msgid "dual-dsthost – per dst host + flow (recommended for DL)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:223
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:240
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:494
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:511
 msgid "dual-srchost – per src host + flow"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:255
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:526
 msgid "dual-srchost – per src host + flow (recommended for UL)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:226
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:242
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:258
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:465
+msgid "ethernet – 38 bytes overhead, 84-byte MPU"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:466
+msgid "ethernet-vlan – 42 bytes overhead, 84-byte MPU"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:497
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:513
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:529
 msgid "flows – per 5-tuple flow only"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:225
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:241
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:257
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:496
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:512
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:528
 msgid "hosts – per src+dst host pair"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:227
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:243
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:259
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:476
+msgid "ipoa-llcsnap – 16 bytes overhead, ATM cells"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:477
+msgid "ipoa-vcmux – 8 bytes overhead, ATM cells"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:498
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:514
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:530
 msgid "none – no isolation"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:215
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:472
+msgid "pppoa-llc – 14 bytes overhead, ATM cells"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:473
+msgid "pppoa-vcmux – 10 bytes overhead, ATM cells"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:470
+msgid "pppoe-llcsnap – 40 bytes overhead, ATM cells"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:468
+msgid "pppoe-ptm – 30 bytes overhead, PTM cells (VDSL2)"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:471
+msgid "pppoe-vcmux – 32 bytes overhead, ATM cells"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:486
 msgid "precedence – legacy IP Precedence field"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:238
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:254
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:464
+msgid "raw – no overhead compensation"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:401
+msgid "samples"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:509
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:525
 msgid "triple – src host + dst host + 5-tuple flow"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:222
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:493
 msgid "triple – src host + dst host + 5-tuple flow (recommended)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:94
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:494
+msgid "unknown error"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:520
 msgid "— Idle"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:237
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:253
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:508
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:524
 msgid "− use shared default above −"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:90
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:516
 msgid "▲ High"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:91
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:517
 msgid "▼ Low"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:92
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:518
 msgid "● Normal"
 msgstr ""

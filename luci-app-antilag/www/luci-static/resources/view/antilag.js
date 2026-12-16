@@ -947,6 +947,147 @@ return view.extend({
         o.datatype = 'float'; o.default = '20.0';
 
         /*
+         * ── Configuration categories & ordering ────────────────
+         *
+         * The registration order above is intentionally left untouched so
+         * each option stays next to its implementation; the tab children
+         * are reordered and interleaved with category headings below.
+         * DummyValue rows with an empty title render as full-width
+         * separators inside the edit modal and never write to UCI.
+         */
+        function category(tab, id, title) {
+            var sep = s.taboption(tab, form.DummyValue, '_category_' + id, null);
+            sep.modalonly = true;
+            sep.cfgvalue = function() { return ''; };
+            sep.render = function() {
+                return E('div', {
+                    'class': 'cbi-value antilag-category-heading',
+                    'style': 'width:100%'
+                }, E('h4', {
+                    'style': 'margin:0.45em 0 0.2em;padding-bottom:0.2em;' +
+                        'border-bottom:1px solid var(--border-color-medium,#ccc)'
+                }, title));
+            };
+            sep.write = function() {};
+            sep.remove = function() {};
+            return sep;
+        }
+
+        function orderTab(tab, names) {
+            /*
+             * LuCI renders options from s.children (filtering by opt.tab),
+             * not from s.tabs[tab].children, so both arrays must be updated.
+             */
+            var byName = {};
+            s.children.forEach(function(opt) {
+                if (opt.tab === tab)
+                    byName[opt.option] = opt;
+            });
+            var ordered = [];
+            names.forEach(function(name) {
+                if (!byName[name])
+                    throw new Error('missing option ' + name);
+                ordered.push(byName[name]);
+                delete byName[name];
+            });
+            s.children.forEach(function(opt) {
+                if (opt.tab === tab && byName[opt.option])
+                    ordered.push(opt);
+            });
+            var other = s.children.filter(function(opt) {
+                return opt.tab !== tab;
+            });
+            s.children = other.concat(ordered);
+            s.tabs[tab].children = ordered;
+        }
+
+        /* General: interface, baseline rates, bounds, control. */
+        category('general', 'instance', _('Instance & Interface'));
+        category('general', 'baseline', _('Baseline Rates'));
+        category('general', 'bounds', _('Rate Bounds & Idle Detection'));
+        category('general', 'control', _('Shaper Control & Measurement'));
+        orderTab('general', [
+            '_category_instance', 'enabled', 'mode', 'ul_if', 'dl_if',
+            '_category_baseline', 'base_dl_shaper_rate_kbps',
+            'base_ul_shaper_rate_kbps',
+            '_category_bounds', 'min_dl_shaper_rate_kbps',
+            'max_dl_shaper_rate_kbps', 'min_ul_shaper_rate_kbps',
+            'max_ul_shaper_rate_kbps', 'connection_active_thr_kbps',
+            '_category_control', 'adjust_dl_shaper_rate',
+            'adjust_ul_shaper_rate', 'ping_bind_if'
+        ]);
+
+        /* CAKE Qdisc: link/classification, flow isolation, overhead, queueing. */
+        category('qdisc', 'link', _('Link Layer & Classification'));
+        category('qdisc', 'flow', _('Flow Isolation'));
+        category('qdisc', 'overhead', _('Overhead & Marking'));
+        category('qdisc', 'queue', _('ACK Filtering, AQM & Queue'));
+        orderTab('qdisc', [
+            '_category_link', 'link_layer', 'cake_diffserv',
+            '_category_flow', 'cake_flow_mode', 'cake_dl_flow_mode',
+            'cake_ul_flow_mode', 'cake_nat',
+            '_category_overhead', 'cake_wash', 'cake_overhead', 'cake_atm',
+            'cake_mpu',
+            '_category_queue', 'cake_ack_filter', 'cake_rtt_ms',
+            'cake_split_gso', 'cake_mq', 'cake_memlimit_kb'
+        ]);
+
+        /* Advanced: probes, thresholds, factors, bufferbloat, timers,
+         * diagnostics, then Phase 5 TCP/TC BPF options. */
+        category('advanced', 'probes', _('Measurement Probes'));
+        category('advanced', 'thresholds', _('Delay Thresholds & Adjustment'));
+        category('advanced', 'factors', _('Adaptive Rate Factors & EWMA'));
+        category('advanced', 'bufferbloat', _('Bufferbloat Detection & Sleep'));
+        category('advanced', 'timers', _('Stall Protection & Timers'));
+        category('advanced', 'logging', _('Diagnostics & Logging'));
+        category('advanced', 'tcp_tc', _('Phase 5 – TCP/TC BPF'));
+        orderTab('advanced', [
+            '_category_probes', 'ping_type', 'ping_dscp', 'reflectors_file',
+            'reflectors', 'no_pingers', 'reflector_ping_interval_s',
+            '_category_thresholds', 'dl_owd_delta_delay_thr_ms',
+            'ul_owd_delta_delay_thr_ms',
+            'dl_avg_owd_delta_max_adjust_up_thr_ms',
+            'ul_avg_owd_delta_max_adjust_up_thr_ms',
+            'dl_avg_owd_delta_max_adjust_down_thr_ms',
+            'ul_avg_owd_delta_max_adjust_down_thr_ms',
+            '_category_factors', 'alpha_baseline_increase',
+            'alpha_baseline_decrease', 'alpha_delta_ewma',
+            'shaper_rate_min_adjust_down_bufferbloat',
+            'shaper_rate_max_adjust_down_bufferbloat',
+            'shaper_rate_min_adjust_up_load_high',
+            'shaper_rate_max_adjust_up_load_high',
+            'shaper_rate_adjust_down_load_low',
+            'shaper_rate_adjust_up_load_low',
+            '_category_bufferbloat', 'bufferbloat_detection_window',
+            'bufferbloat_detection_thr', 'high_load_thr',
+            'bufferbloat_refractory_period_ms',
+            'decay_refractory_period_ms', 'enable_sleep_function',
+            'sustained_idle_sleep_thr_s', 'min_shaper_rates_enforcement',
+            '_category_timers', 'stall_detection_thr',
+            'connection_stall_thr_kbps', 'global_ping_response_timeout_s',
+            'startup_wait_s', 'monitor_achieved_rates_interval_ms',
+            'if_up_check_interval_s',
+            '_category_logging', 'qdisc_stats_debug', 'log_records',
+            'log_census',
+            '_category_tcp_tc', 'tcp_tc_shadow', 'tcp_delay_attribution',
+            'ul_congest_ack_share'
+        ]);
+
+        /* Reflector Health: checks/deadlines, replacement/comparison. */
+        category('health', 'checks', _('Health Checks & Deadlines'));
+        category('health', 'replacement', _('Replacement & Comparison'));
+        orderTab('health', [
+            '_category_checks', 'reflector_health_check_interval_s',
+            'reflector_response_deadline_s',
+            'reflector_misbehaving_detection_window',
+            'reflector_misbehaving_detection_thr',
+            '_category_replacement', 'reflector_replacement_interval_s',
+            'reflector_comparison_interval_s',
+            'reflector_sum_owd_baselines_delta_thr_ms',
+            'reflector_owd_delta_ewma_delta_thr_ms'
+        ]);
+
+        /*
          * Page layout:
          *   Service Control toolbar
          *   Tabs: Status | Reflectors | History | Configuration
