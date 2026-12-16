@@ -1009,9 +1009,10 @@ return view.extend({
                 historyPane,
                 configPane
             ]);
+            var page = E('div', {}, [ bar, tabs ]);
             ui.tabs.initTabGroup(tabs.childNodes);
 
-            return E('div', {}, [ bar, tabs ]);
+            return page;
         });
     }
 });
