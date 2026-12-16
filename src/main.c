@@ -216,6 +216,13 @@ typedef struct {
     int64_t  monitor_interval_us;
     int64_t  t_next_ping_us;
     int64_t  t_next_rate_us;
+    int64_t  t_last_start_pinger_us;
+
+    /* Idle sleep and global response timeout */
+    int     global_timeout;
+    int     sustained_idle;
+    int64_t t_sustained_idle_us;
+    int64_t t_last_idle_us;
 
     /* Track whether setup succeeded (for teardown) */
     int dl_setup_done;
@@ -873,6 +880,17 @@ static void set_shaper_rate(autorate_t *ar, int dir)
     ar->last_shaper_rate_kbps[dir] = rate;
 }
 
+static void update_compensation(autorate_t *ar);
+
+static void set_min_shaper_rates(autorate_t *ar)
+{
+    ar->shaper_rate_kbps[DIR_DL] = ar->cfg.min_dl_shaper_rate_kbps;
+    ar->shaper_rate_kbps[DIR_UL] = ar->cfg.min_ul_shaper_rate_kbps;
+    set_shaper_rate(ar, DIR_DL);
+    set_shaper_rate(ar, DIR_UL);
+    update_compensation(ar);
+}
+
 static uint32_t read_mtu(const char *ifname)
 {
     char path[64], buf[16];
@@ -1022,6 +1040,53 @@ static void adjust_shaper_rate(autorate_t *ar, int dir, int64_t t_now_us)
     update_compensation(ar);
 }
 
+static int start_pinger(autorate_t *ar);
+static void stop_pinger(autorate_t *ar);
+
+static void enter_idle(autorate_t *ar)
+{
+    ar->main_state = STATE_IDLE;
+    syslog(LOG_INFO, "connection idle, pingers sleeping");
+    if (ar->cfg.min_shaper_rates_enforcement)
+        set_min_shaper_rates(ar);
+    stop_pinger(ar);
+    ar->sustained_idle = 0;
+    ar->t_sustained_idle_us = 0;
+}
+
+static int64_t last_ping_activity_us(const autorate_t *ar)
+{
+    int64_t start = ar->t_last_start_pinger_us > 0
+        ? ar->t_last_start_pinger_us : ar->t_started_us;
+    return ar->global_last_response_us > start
+        ? ar->global_last_response_us : start;
+}
+
+static void handle_global_ping_response_timeout(autorate_t *ar, int64_t t)
+{
+    const cake_config_t *c = &ar->cfg;
+
+    if (t - last_ping_activity_us(ar) < c->global_ping_response_timeout_us)
+        return;
+
+    if (!ar->global_timeout) {
+        ar->global_timeout = 1;
+        if (c->min_shaper_rates_enforcement)
+            set_min_shaper_rates(ar);
+        syslog(LOG_WARNING, "no reflector response for %lld s%s",
+               (long long)(c->global_ping_response_timeout_us / 1000000),
+               c->ping_type == 1
+                   ? " (do your reflectors answer ICMP timestamp requests?)" : "");
+    }
+
+    if (t - ar->t_last_start_pinger_us >= c->global_ping_response_timeout_us) {
+        syslog(LOG_DEBUG, "restarting pingers after global timeout");
+        stop_pinger(ar);
+        if (start_pinger(ar) < 0)
+            syslog(LOG_ERR, "failed to restart pingers: %m");
+    }
+}
+
 /* ────────────────────────────────────────────────────────────── */
 /*  OWD processing (called for each received ping response)       */
 /* ────────────────────────────────────────────────────────────── */
@@ -1040,6 +1105,7 @@ static void process_owd(autorate_t *ar,
         r->ul_owd_baseline_us = ul_owd_us;
         r->last_response_us   = t_now_us;
         ar->global_last_response_us = t_now_us;
+        ar->global_timeout = 0;
         ar->stall_fresh = 1;
         return;
     }
@@ -1050,6 +1116,7 @@ static void process_owd(autorate_t *ar,
         r->ul_owd_baseline_us = ul_owd_us;
         r->last_response_us   = t_now_us;
         ar->global_last_response_us = t_now_us;
+        ar->global_timeout = 0;
         ar->stall_fresh = 1;
         return;
     }
@@ -1140,10 +1207,30 @@ static void process_owd(autorate_t *ar,
 
     r->last_response_us            = t_now_us;
     ar->global_last_response_us    = t_now_us;
+    ar->global_timeout             = 0;
     ar->stall_fresh                = 1;
 
     adjust_shaper_rate(ar, DIR_DL, t_now_us);
     adjust_shaper_rate(ar, DIR_UL, t_now_us);
+
+    if (c->enable_sleep_function) {
+        if (ar->load_condition[DIR_DL] == LOAD_IDLE &&
+            ar->load_condition[DIR_UL] == LOAD_IDLE) {
+            if (ar->sustained_idle) {
+                ar->t_sustained_idle_us += t_now_us - ar->t_last_idle_us;
+                ar->t_last_idle_us = t_now_us;
+            } else {
+                ar->sustained_idle = 1;
+                ar->t_last_idle_us = t_now_us;
+            }
+            if (ar->t_sustained_idle_us >
+                c->sustained_idle_sleep_thr_us)
+                enter_idle(ar);
+        } else {
+            ar->sustained_idle = 0;
+            ar->t_sustained_idle_us = 0;
+        }
+    }
 }
 
 /* ────────────────────────────────────────────────────────────── */
@@ -1578,9 +1665,15 @@ static int start_pinger(autorate_t *ar)
 
     refresh_reflector_addrs(ar);
 
-    ar->ping_timer.cb = ping_timer_cb;
-    ar->t_next_ping_us = now_us();
-    uloop_timeout_set(&ar->ping_timer, 1);
+    {
+        int64_t now = now_us();
+        ar->t_last_start_pinger_us = now;
+        for (int i = 0; i < ar->no_active_reflectors; i++)
+            ar->reflectors[i].last_response_us = now;
+        ar->ping_timer.cb = ping_timer_cb;
+        ar->t_next_ping_us = now;
+        uloop_timeout_set(&ar->ping_timer, 1);
+    }
     return 0;
 }
 
@@ -1675,7 +1768,7 @@ static void health_timer_cb(struct uloop_timeout *t)
      * with none).  if_up_timer_cb resumes this check once the carrier
      * returns.
      */
-    if (!ar->link_up)
+    if (!ar->link_up || ar->main_state != STATE_RUNNING)
         goto rearm;
 
     if (win <= 0 || win > MAX_OFFENCE_WINDOW)
@@ -1791,6 +1884,9 @@ static void rate_timer_cb(struct uloop_timeout *t)
     if (!ar->link_up) {
         ar->achieved_rate_updated[DIR_DL] = 1;
         ar->achieved_rate_updated[DIR_UL] = 1;
+        ar->global_timeout = 0;
+        ar->sustained_idle = 0;
+        ar->t_sustained_idle_us = 0;
         write_status_file(ar);
         goto rearm;
     }
@@ -1802,27 +1898,43 @@ static void rate_timer_cb(struct uloop_timeout *t)
     ar->achieved_rate_updated[DIR_DL] = 1;
     ar->achieved_rate_updated[DIR_UL] = 1;
 
-    /* Stall detection
-     *
-     * The threshold must be based on the per-reflector ping interval, not
-     * the global interval divided by reflector count.  Each reflector is
-     * pinged every reflector_ping_interval_s seconds; if none of them have
-     * replied for (stall_detection_thr × per-reflector interval) we declare
-     * a stall.  Using the short global interval caused false stalls whenever
-     * a single reflector missed one response.
-     *
-     * We also require the rate check to persist for two consecutive monitor
-     * intervals before logging, which suppresses single-sample glitches.
-     */
     int64_t now = now_us();
-    {
+
+    if (ar->main_state == STATE_IDLE) {
+        if (ar->achieved_rate_kbps[DIR_DL] > c->connection_active_thr_kbps ||
+            ar->achieved_rate_kbps[DIR_UL] > c->connection_active_thr_kbps) {
+            syslog(LOG_INFO, "traffic resumed (%u/%u kbit/s), waking pingers",
+                   ar->achieved_rate_kbps[DIR_DL],
+                   ar->achieved_rate_kbps[DIR_UL]);
+            ar->main_state = STATE_RUNNING;
+            ar->global_timeout = 0;
+            ar->sustained_idle = 0;
+            ar->t_sustained_idle_us = 0;
+            ar->t_last_replacement_us = now;
+            ar->t_last_comparison_us = now;
+            if (start_pinger(ar) < 0)
+                syslog(LOG_ERR, "failed to restart pingers on wake: %m");
+        }
+    } else {
+        handle_global_ping_response_timeout(ar, now);
+
+        /* Stall detection
+         *
+         * The threshold must be based on the per-reflector ping interval, not
+         * the global interval divided by reflector count.  Each reflector is
+         * pinged every reflector_ping_interval_s seconds; if none of them have
+         * replied for (stall_detection_thr × per-reflector interval) we declare
+         * a stall.  Using the short global interval caused false stalls whenever
+         * a single reflector missed one response.
+         *
+         * We also require the rate check to persist for two consecutive monitor
+         * intervals before logging, which suppresses single-sample glitches.
+         */
         int64_t per_reflector_interval_us = c->reflector_ping_interval_us;
         int64_t stall_thr_us =
             (int64_t)c->stall_detection_thr * per_reflector_interval_us;
 
-        int64_t last_response = ar->global_last_response_us > 0
-            ? ar->global_last_response_us
-            : ar->t_started_us;
+        int64_t last_response = last_ping_activity_us(ar);
 
         if (now - last_response > stall_thr_us &&
             ar->achieved_rate_kbps[DIR_DL] < c->connection_stall_thr_kbps &&
@@ -2007,6 +2119,9 @@ static void if_up_timer_cb(struct uloop_timeout *t)
             memset(ar->ul_owd_deltas_us, 0, (size_t)bdw * sizeof(*ar->ul_owd_deltas_us));
             ar->main_state             = STATE_RUNNING;
             ar->stall_fresh            = 0;
+            ar->global_timeout         = 0;
+            ar->sustained_idle         = 0;
+            ar->t_sustained_idle_us    = 0;
             ar->delays_idx             = 0;
             ar->delays_fill            = 0;
             ar->sum_dl_delays          = 0;
