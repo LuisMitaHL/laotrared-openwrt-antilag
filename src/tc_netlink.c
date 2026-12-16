@@ -290,9 +290,14 @@ static int nl_transact(tc_nl_ctx_t *ctx, char *buf, int msg_len)
     nlh->nlmsg_len = (uint32_t)msg_len;
     nlh->nlmsg_seq = ctx->seq++;
     nlh->nlmsg_pid = 0;
-#ifdef NLM_F_ACK_TLVS
-    nlh->nlmsg_flags |= NLM_F_ACK_TLVS;
-#endif
+    /*
+     * Do NOT set NLM_F_ACK_TLVS on requests. It shares bit 0x200 with
+     * NLM_F_EXCL (NEW requests) and NLM_F_BULK (DELETE requests):
+     * setting it made RTM_NEWLINK on an existing link fail with EEXIST
+     * and made RTM_DELQDISC/RTM_DELLINK fail with "Bulk delete is not
+     * supported". Extended ACK TVLs are requested by NETLINK_EXT_ACK
+     * (already enabled on the socket) and parsed from reply flags.
+     */
 
     struct sockaddr_nl dst;
     memset(&dst, 0, sizeof(dst));
