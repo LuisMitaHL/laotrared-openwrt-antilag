@@ -533,6 +533,24 @@ return view.extend({
         o.value('0', _('ICMP Echo (type 8) – RTT/2, symmetric estimate'));
         o.value('1', _('ICMP Timestamp (type 13) – true per-direction OWD'));
 
+        o = moptDyn('advanced', form.ListValue, 'ping_dscp',
+            _('Ping DSCP Marking'),
+            _('DSCP value applied to outgoing ICMP probe packets (IP_TOS). ' +
+              'Useful to classify or prioritise measurement traffic with CAKE ' +
+              'and firewall rules. The UCI option also accepts any numeric ' +
+              'DSCP value 0–63 and the standard names (af11, af41, cs6, …). ' +
+              '<strong>0 (default)</strong> leaves the socket default.'));
+        o.default = '0';
+        o.value('0',  _('0 – default (unmarked)'));
+        o.value('le', _('LE (1) – lower-effort'));
+        o.value('cs1', _('CS1 (8) – low priority'));
+        o.value('af11', _('AF11 (10)'));
+        o.value('af21', _('AF21 (18)'));
+        o.value('af31', _('AF31 (26)'));
+        o.value('af41', _('AF41 (34) – multimedia'));
+        o.value('cs6', _('CS6 (48) – network control'));
+        o.value('ef', _('EF (46) – expedited forwarding'));
+
         o = moptDyn('advanced', form.Value, 'reflectors_file',
             _('Reflectors File'),
             _('Path to a plain-text file of reflector IP addresses, one per line ' +

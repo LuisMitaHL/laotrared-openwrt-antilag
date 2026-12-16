@@ -615,6 +615,16 @@ function buildInstanceBlock(inst, withTins) {
 
         parts.push(buildStatsTable(st));
 
+        if (st.ping_type || st.ping_dscp !== undefined) {
+            var probe = st.ping_type === 'timestamp'
+                ? _('ICMP Timestamp (type 13)') : _('ICMP Echo (type 8)');
+            if (st.ping_dscp > 0)
+                probe += ' · DSCP ' + st.ping_dscp;
+            parts.push(E('div', {
+                'style': 'color:var(--text-color-medium,#555);margin:0.25em 0'
+            }, _('Measurement probes') + ': ' + probe));
+        }
+
         var charts = buildCharts(inst.sid);
         if (charts)
             parts.push(charts);
