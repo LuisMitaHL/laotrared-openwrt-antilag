@@ -161,7 +161,7 @@ typedef struct {
     int      log_census;
 
     /*
-     * Phase 5 TCP/TC visibility and policy (dynamic instances only).
+     * TCP/TC visibility and policy (dynamic instances only).
      * All default off and fail open: the daemon must keep shaping with
      * echo OWD when the TC BPF programs cannot be loaded or a direction
      * has insufficient TCP timestamp samples.

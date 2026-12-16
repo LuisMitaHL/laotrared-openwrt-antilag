@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-16 15:47-0400\n"
+"POT-Creation-Date: 2026-12-16 15:55-0400\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -391,7 +391,7 @@ msgid "Disabled"
 msgstr ""
 
 #: luci-app-antilag/www/luci-static/resources/antilag/status.js:603
-msgid "Disabled (all Phase 5 TCP/TC options are off)."
+msgid "Disabled (all TCP/TC BPF options are off)."
 msgstr ""
 
 #: luci-app-antilag/www/luci-static/resources/antilag/status.js:1173
@@ -1043,11 +1043,6 @@ msgstr ""
 msgid "Per-Packet Overhead (bytes)"
 msgstr ""
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:591
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:1043
-msgid "Phase 5 – TCP/TC BPF"
-msgstr ""
-
 #: luci-app-antilag/www/luci-static/resources/view/antilag.js:391
 msgid "Ping Bind Interface"
 msgstr ""
@@ -1335,6 +1330,11 @@ msgstr ""
 
 #: luci-app-antilag/www/luci-static/resources/antilag/status.js:646
 msgid "TCP packets"
+msgstr ""
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:591
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:1043
+msgid "TCP/TC BPF"
 msgstr ""
 
 #: luci-app-antilag/www/luci-static/resources/antilag/status.js:493

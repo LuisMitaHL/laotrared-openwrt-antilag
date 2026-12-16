@@ -124,7 +124,7 @@ ssh root@192.168.1.1 'logread -f -e antilag' | tee antilag.log
 Enable `log_census` temporarily for the capture, then disable it. File
 logging and rotation are not included.
 
-## Phase 5: TC eBPF TCP observation
+## TCP/TC BPF TCP observation
 
 Three opt-in options add TC-only TCP visibility without replacing the ICMP/echo
 control loop (all default to `0`):

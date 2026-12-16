@@ -170,7 +170,7 @@ typedef struct {
     rate_monitor_t  rm;
     tc_nl_ctx_t    *tc_nl;
 
-    /* Phase 5 TCP/TC observation + policy state */
+    /* TCP/TC observation + policy state */
     tcp_tc_t       *tcp_tc;
     tcp_tc_stats_t  tcp_tc_stats;
     int             tcp_tc_blamed;      /* -1 = fail closed/none, 0 = DL, 1 = UL */

@@ -136,7 +136,7 @@ config antilag 'wan'
     #   0 = off (default), 1 = enabled
     option log_census                         '0'
 
-    # ── Phase 5 TCP/TC visibility and policy (all opt-in) ────
+    # ── TCP/TC visibility and policy (all opt-in) ────
     # Requires the antilag_tc.o TC BPF object and kernel cls_bpf
     # support (kmod-sched-bpf).  If loading fails the daemon logs a
     # warning and keeps shaping from ICMP/echo OWD.

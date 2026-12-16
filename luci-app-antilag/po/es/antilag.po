@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: luci-app-antilag\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-16 15:47-0400\n"
+"POT-Creation-Date: 2026-12-16 15:55-0400\n"
 "PO-Revision-Date: 2026-02-26 00:00+0000\n"
 "Last-Translator: antilag <noreply@example.org>\n"
 "Language-Team: Spanish\n"
@@ -347,8 +347,8 @@ msgid "Disabled"
 msgstr "Desactivado"
 
 #: luci-app-antilag/www/luci-static/resources/antilag/status.js:603
-msgid "Disabled (all Phase 5 TCP/TC options are off)."
-msgstr "Desactivado (todas las opciones TCP/TC de la fase 5 están desactivadas)."
+msgid "Disabled (all TCP/TC BPF options are off)."
+msgstr "Desactivado (todas las opciones de TCP/TC BPF están desactivadas)."
 
 #: luci-app-antilag/www/luci-static/resources/antilag/status.js:1173
 msgid "Display the live per-tin CAKE qdisc counters (threshold, sent, dropped, ECN marks, backlog and average delay) below each instance. Hidden by default."
@@ -904,11 +904,6 @@ msgstr "Inspecciona dentro de NAT/masquerade para identificar correctamente los 
 msgid "Per-Packet Overhead (bytes)"
 msgstr "Sobrecarga por paquete (bytes)"
 
-#: luci-app-antilag/www/luci-static/resources/antilag/status.js:591
-#: luci-app-antilag/www/luci-static/resources/view/antilag.js:1043
-msgid "Phase 5 – TCP/TC BPF"
-msgstr "Fase 5 – TCP/TC BPF"
-
 #: luci-app-antilag/www/luci-static/resources/view/antilag.js:391
 msgid "Ping Bind Interface"
 msgstr "Interfaz de enlace para ping"
@@ -1169,6 +1164,11 @@ msgstr "Suprime los ACK TCP redundantes en la ruta de subida para recuperar capa
 #: luci-app-antilag/www/luci-static/resources/antilag/status.js:646
 msgid "TCP packets"
 msgstr "Paquetes TCP"
+
+#: luci-app-antilag/www/luci-static/resources/antilag/status.js:591
+#: luci-app-antilag/www/luci-static/resources/view/antilag.js:1043
+msgid "TCP/TC BPF"
+msgstr "TCP/TC BPF"
 
 #: luci-app-antilag/www/luci-static/resources/antilag/status.js:493
 msgid "TCP/TC BPF unavailable (echo fallback)"

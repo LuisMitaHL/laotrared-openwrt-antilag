@@ -577,9 +577,9 @@ function tcpTcBlamedLabel(blamed) {
 }
 
 /*
- * buildTcpTcBlock – Phase 5 TCP/TC BPF observer and attribution stats.
+ * buildTcpTcBlock – TCP/TC BPF observer and attribution stats.
  * Always rendered when the daemon reports a tcp_tc object so users can
- * confirm whether the opt-in Phase 5 features are active and what they
+ * confirm whether the opt-in TCP/TC features are active and what they
  * observe; a disabled observer shows a compact status note instead of
  * empty counters.
  */
@@ -588,7 +588,7 @@ function buildTcpTcBlock(st, sid) {
     if (!t)
         return null;
 
-    var title = E('h3', {}, _('Phase 5 – TCP/TC BPF'));
+    var title = E('h3', {}, _('TCP/TC BPF'));
     var wrapAttrs = {
         'class': 'cbi-section',
         'id': 'antilag_tcp_tc_section' + (sid ? '_' + sid : ''),
@@ -600,7 +600,7 @@ function buildTcpTcBlock(st, sid) {
             title,
             E('div', {
                 'style': 'color:var(--text-color-medium,#555)'
-            }, _('Disabled (all Phase 5 TCP/TC options are off).'))
+            }, _('Disabled (all TCP/TC BPF options are off).'))
         ]);
     }
 

@@ -149,7 +149,7 @@ assert.strictEqual(parts.reflectors[0].children[0].tag, 'div');
 var titled = exposed.buildReflectorTable(tabSt, true);
 assert.strictEqual(titled.children[0].tag, 'h3');
 
-/* Phase 5 TCP/TC stats block: disabled notice and enabled metrics table. */
+/* TCP/TC BPF stats block: disabled notice and enabled metrics table. */
 tabSt.tcp_tc = { enabled: 0, ok: 0 };
 parts = exposed.buildInstanceParts({ sid: 'wan', exists: true, status: tabSt }, false);
 var closed = parts.main.filter(function(n) { return n.attrs && n.attrs.id === 'antilag_tcp_tc_section_wan'; })[0];

@@ -1033,14 +1033,14 @@ return view.extend({
         ]);
 
         /* Advanced: probes, thresholds, factors, bufferbloat, timers,
-         * diagnostics, then Phase 5 TCP/TC BPF options. */
+         * diagnostics, then TCP/TC BPF options. */
         category('advanced', 'probes', _('Measurement Probes'));
         category('advanced', 'thresholds', _('Delay Thresholds & Adjustment'));
         category('advanced', 'factors', _('Adaptive Rate Factors & EWMA'));
         category('advanced', 'bufferbloat', _('Bufferbloat Detection & Sleep'));
         category('advanced', 'timers', _('Stall Protection & Timers'));
         category('advanced', 'logging', _('Diagnostics & Logging'));
-        category('advanced', 'tcp_tc', _('Phase 5 – TCP/TC BPF'));
+        category('advanced', 'tcp_tc', _('TCP/TC BPF'));
         orderTab('advanced', [
             '_category_probes', 'ping_type', 'ping_dscp', 'reflectors_file',
             'reflectors', 'no_pingers', 'reflector_ping_interval_s',
