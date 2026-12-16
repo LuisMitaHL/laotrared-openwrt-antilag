@@ -40,6 +40,17 @@
 #include <linux/tc_act/tc_mirred.h>   /* TCA_MIRRED_PARMS, TCA_EGRESS_REDIR */
 #include <linux/if_ether.h>           /* ETH_P_ALL                        */
 
+/* ── Link attribute guards (older kernel header snapshots) ───────────── */
+#ifndef IFLA_OPERSTATE
+#define IFLA_OPERSTATE 16
+#endif
+#ifndef IFLA_CARRIER
+#define IFLA_CARRIER 33
+#endif
+#ifndef IF_OPER_UP
+#define IF_OPER_UP 6
+#endif
+
 /* ── CAKE attribute guards ───────────────────────────────────────────── */
 
 #ifndef NETLINK_EXT_ACK
@@ -1038,27 +1049,102 @@ int tc_link_monitor_open(void)
     return fd;
 }
 
-int tc_link_monitor_drain(int fd)
+static void tc__parse_link_msg(const struct nlmsghdr *nlh,
+                               tc_link_event_t *ev)
 {
-    if (fd < 0)
+    const struct ifinfomsg *ifi = (const struct ifinfomsg *)NLMSG_DATA(nlh);
+    memset(ev, 0, sizeof(*ev));
+    ev->ifindex = (uint32_t)ifi->ifi_index;
+    ev->gone    = (nlh->nlmsg_type == RTM_DELLINK);
+    ev->if_up   = ev->gone ? 0 : !!(ifi->ifi_flags & IFF_UP);
+    ev->carrier = ev->gone ? 0 : !!(ifi->ifi_flags & IFF_RUNNING);
+
+    int have_carrier = 0;
+    int rem = (int)NLMSG_PAYLOAD(nlh, sizeof(struct ifinfomsg));
+    const struct nlattr *a =
+        (const struct nlattr *)((const char *)NLMSG_DATA(nlh) +
+                                NLMSG_ALIGN(sizeof(struct ifinfomsg)));
+
+    while (rem >= (int)sizeof(*a) &&
+           a->nla_len >= NLA_HDRLEN && a->nla_len <= rem) {
+        switch (nla_stripped_type(a)) {
+        case IFLA_IFNAME:
+            snprintf(ev->ifname, sizeof(ev->ifname), "%s",
+                     (const char *)a + NLA_HDRLEN);
+            break;
+        case IFLA_CARRIER:
+            if (a->nla_len >= NLA_HDRLEN + 1) {
+                ev->carrier = *((const uint8_t *)a + NLA_HDRLEN) ? 1 : 0;
+                have_carrier = 1;
+            }
+            break;
+        case IFLA_OPERSTATE:
+            if (!have_carrier && a->nla_len >= NLA_HDRLEN + 1) {
+                uint8_t state = *((const uint8_t *)a + NLA_HDRLEN);
+                ev->carrier = (state == IF_OPER_UP) ? 1 : 0;
+            }
+            break;
+        default:
+            break;
+        }
+        rem -= (int)NLA_ALIGN(a->nla_len);
+        a = (const struct nlattr *)((const char *)a + NLA_ALIGN(a->nla_len));
+    }
+}
+
+int tc_link_monitor_read(int fd, tc_link_event_t *events, int max_events)
+{
+    if (fd < 0 || !events || max_events <= 0)
         return 0;
+
     char buf[4096];
-    int any = 0;
+    int count = 0;
+    int overflow = 0;
+
     for (;;) {
         ssize_t r = recv(fd, buf, sizeof(buf), 0);
         if (r > 0) {
-            any = 1;
+            struct nlmsghdr *nlh = (struct nlmsghdr *)buf;
+            int rem = (int)r;
+            for (; NLMSG_OK(nlh, rem); nlh = NLMSG_NEXT(nlh, rem)) {
+                if (nlh->nlmsg_type != RTM_NEWLINK &&
+                    nlh->nlmsg_type != RTM_DELLINK)
+                    continue;
+                if (nlh->nlmsg_len < NLMSG_LENGTH(sizeof(struct ifinfomsg)))
+                    continue;
+                if (count < max_events) {
+                    tc__parse_link_msg(nlh, &events[count]);
+                    count++;
+                } else {
+                    overflow = 1;
+                }
+            }
             continue;
         }
         if (r < 0 && errno == EINTR)
             continue;
         if (r < 0 && errno == ENOBUFS) {
-            any = 1;
+            /* Event queue overran: report a synthetic wakeup so the
+             * daemon re-checks interface state from sysfs. */
+            if (count < max_events) {
+                memset(&events[count], 0, sizeof(events[count]));
+                events[count].ifname[0] = '\0';
+                events[count].gone = -1; /* wildcard / resync marker */
+                count++;
+            }
             continue;
         }
         break;
     }
-    return any;
+
+    (void)overflow;
+    return count;
+}
+
+int tc_link_monitor_drain(int fd)
+{
+    tc_link_event_t ev[16];
+    return tc_link_monitor_read(fd, ev, 16) > 0;
 }
 
 /* ════════════════════════════════════════════════════════════════════════

@@ -213,6 +213,28 @@ typedef struct {
 int tc_cake_get_stats(tc_nl_ctx_t *ctx, const char *iface,
                       cake_qdisc_stats_t *out);
 
+/* ── Link monitor events ────────────────────────────────────── */
+
+/*
+ * Decoded RTM_NEWLINK / RTM_DELLINK event.  The daemon uses this to
+ * react immediately to WAN carrier/interface changes instead of waiting
+ * for the polling timer, and to rebind the ICMP socket after a
+ * down/up cycle.
+ */
+typedef struct {
+    uint32_t ifindex;
+    int      if_up;      /* IFF_UP flag */
+    int      carrier;    /* IFLA_CARRIER / operstate if present, else IFF_RUNNING */
+    int      gone;       /* RTM_DELLINK */
+    char     ifname[16];
+} tc_link_event_t;
+
+/*
+ * tc_link_monitor_read – drain pending link events into events[].
+ * Returns number of events decoded (0 when none / EAGAIN).
+ */
+int tc_link_monitor_read(int fd, tc_link_event_t *events, int max_events);
+
 /* ── Runtime rate control ───────────────────────────────────── */
 
 /*
