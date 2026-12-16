@@ -4,8 +4,9 @@
 #include <stdint.h>
 #include <limits.h>   /* INT32_MIN */
 
-#define MAX_REFLECTORS 64
-#define MAX_IF_NAME    32
+#define MAX_REFLECTORS 128
+#define MAX_PINGERS     32
+#define MAX_IF_NAME     32
 
 /*
  * Instance mode.

@@ -1,13 +1,18 @@
+#define _GNU_SOURCE
 #include "config.h"
 
-#include <string.h>
-#include <stdlib.h>
-#include <stdio.h>
-#include <time.h>
-#include <limits.h>
+#include <arpa/inet.h>
+#include <ctype.h>
+#include <errno.h>
 #include <fcntl.h>
-#include <unistd.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
 #include <syslog.h>
+#include <time.h>
+#include <unistd.h>
 #include <uci.h>
 
 /* ── helpers ─────────────────────────────────────────────────── */
@@ -16,9 +21,15 @@ static const char *uci_get(struct uci_context *ctx,
                             struct uci_section *s, const char *opt)
 {
     struct uci_option *o = uci_lookup_option(ctx, s, opt);
-    if (o && o->type == UCI_TYPE_STRING)
+    if (o && o->type == UCI_TYPE_STRING && o->v.string && o->v.string[0])
         return o->v.string;
     return NULL;
+}
+
+static void log_bad_value(const char *name, const char *value)
+{
+    syslog(LOG_WARNING, "config: ignoring invalid value '%s' for option '%s'",
+           value ? value : "", name);
 }
 
 /*
@@ -56,6 +67,50 @@ static void derive_dl_if(cake_config_t *cfg)
     snprintf(cfg->dl_if, sizeof(cfg->dl_if), "%s", name);
 }
 
+static const char *skip_space(const char *s)
+{
+    while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n')
+        s++;
+    return s;
+}
+
+static int parse_long_strict(const char *s, long *out)
+{
+    char *end;
+    long v;
+
+    if (!s || !*skip_space(s))
+        return -1;
+    errno = 0;
+    v = strtol(s, &end, 10);
+    if (errno == ERANGE || end == s)
+        return -1;
+    end = (char *)skip_space(end);
+    if (*end)
+        return -1;
+    *out = v;
+    return 0;
+}
+
+static int parse_uint32_strict(const char *s, uint32_t *out)
+{
+    char *end;
+    unsigned long v;
+    const char *p;
+
+    if (!s || !(p = skip_space(s)) || !*p || *p == '-')
+        return -1;
+    errno = 0;
+    v = strtoul(s, &end, 10);
+    if (errno == ERANGE || end == s || v > UINT32_MAX)
+        return -1;
+    end = (char *)skip_space(end);
+    if (*end)
+        return -1;
+    *out = (uint32_t)v;
+    return 0;
+}
+
 /*
  * parse_fixed – convert a decimal string to integer with a given scale.
  *
@@ -64,73 +119,125 @@ static void derive_dl_if(cake_config_t *cfg)
  *   parse_fixed("10",   1000000) == 10000000 (10 s > µs)
  *   parse_fixed("1.04", 1000000) == 1040000  (rate multiplier)
  *
- * No floating-point instructions are generated.
+ * No floating-point instructions are generated.  Rejects junk, multiple
+ * decimal points, and overflow instead of silently truncating.
  */
-static int64_t parse_fixed(const char *s, int64_t scale)
+static int parse_fixed(const char *s, int64_t scale, int64_t *out)
 {
-    if (!s || !*s) return 0;
-
     int neg = 0;
+    int64_t intpart = 0, fracpart = 0, fracdiv = 1;
+    int fracdigits = 0;
+
+    if (!s)
+        return -1;
+    s = skip_space(s);
+
     if (*s == '-') { neg = 1; s++; }
+    else if (*s == '+') s++;
 
-    int64_t intpart  = 0;
-    int64_t fracpart = 0;
-    int64_t fracdiv  = 1;
+    if (*s < '0' || *s > '9')
+        return -1;
 
-    while (*s >= '0' && *s <= '9')
-        intpart = intpart * 10 + (*s++ - '0');
+    while (*s >= '0' && *s <= '9') {
+        int d = *s++ - '0';
+        if (intpart > (INT64_MAX - d) / 10)
+            return -1;
+        intpart = intpart * 10 + d;
+    }
 
     if (*s == '.') {
         s++;
+        if (*s < '0' || *s > '9')
+            return -1;
         while (*s >= '0' && *s <= '9') {
-            fracpart = fracpart * 10 + (*s++ - '0');
-            fracdiv *= 10;
+            if (fracdigits < 9) {
+                fracpart = fracpart * 10 + (*s - '0');
+                fracdiv *= 10;
+            }
+            fracdigits++;
+            s++;
         }
     }
 
-    int64_t result = intpart * scale + fracpart * scale / fracdiv;
-    return neg ? -result : result;
+    s = skip_space(s);
+    if (*s)
+        return -1;
+
+    if (intpart > (INT64_MAX / scale))
+        return -1;
+    int64_t frac = fracpart * scale / fracdiv;
+    if (frac > INT64_MAX - intpart * scale)
+        return -1;
+    int64_t result = intpart * scale + frac;
+    *out = neg ? -result : result;
+    return 0;
 }
 
-/*
- * Conversion macros
- *   UCI_STR   – string field
- *   UCI_INT   – int field, UCI value is a plain integer
- *   UCI_U32   – uint32_t field
- *   UCI_MS_US – int64_t field, UCI value in milliseconds > stored as µs
- *   UCI_S_US  – int64_t field, UCI value in seconds      > stored as µs
- *   UCI_FP    – int64_t _fp field, UCI value is a ratio (e.g. 0.99)
- *               stored as value * 1,000,000
- */
 #define UCI_STR(field, name) \
     do { const char *_v = uci_get(ctx, sec, name); \
-         if (_v) snprintf(cfg->field, sizeof(cfg->field), "%s", _v); } while(0)
+         if (_v) snprintf(cfg->field, sizeof(cfg->field), "%s", _v); } while (0)
 
 #define UCI_INT(field, name) \
     do { const char *_v = uci_get(ctx, sec, name); \
-         if (_v) cfg->field = (int)strtol(_v, NULL, 10); } while(0)
+         if (_v) { long _n; \
+             if (parse_long_strict(_v, &_n) == 0 && \
+                 _n >= INT_MIN && _n <= INT_MAX) \
+                 cfg->field = (int)_n; \
+             else log_bad_value(name, _v); \
+         } } while (0)
 
 #define UCI_U32(field, name) \
     do { const char *_v = uci_get(ctx, sec, name); \
-         if (_v) cfg->field = (uint32_t)strtoul(_v, NULL, 10); } while(0)
+         if (_v) { uint32_t _n; \
+             if (parse_uint32_strict(_v, &_n) == 0) cfg->field = _n; \
+             else log_bad_value(name, _v); \
+         } } while (0)
 
 #define UCI_MS_US(field, name) \
     do { const char *_v = uci_get(ctx, sec, name); \
-         if (_v) cfg->field = parse_fixed(_v, 1000LL); } while(0)
+         if (_v) { int64_t _n; \
+             if (parse_fixed(_v, 1000LL, &_n) == 0) cfg->field = _n; \
+             else log_bad_value(name, _v); \
+         } } while (0)
 
 #define UCI_S_US(field, name) \
     do { const char *_v = uci_get(ctx, sec, name); \
-         if (_v) cfg->field = parse_fixed(_v, 1000000LL); } while(0)
+         if (_v) { int64_t _n; \
+             if (parse_fixed(_v, 1000000LL, &_n) == 0) cfg->field = _n; \
+             else log_bad_value(name, _v); \
+         } } while (0)
 
 #define UCI_FP(field, name) \
     do { const char *_v = uci_get(ctx, sec, name); \
-         if (_v) cfg->field = parse_fixed(_v, 1000000LL); } while(0)
+         if (_v) { int64_t _n; \
+             if (parse_fixed(_v, 1000000LL, &_n) == 0) cfg->field = _n; \
+             else log_bad_value(name, _v); \
+         } } while (0)
 
 /* ── defaults ────────────────────────────────────────────────── */
 
 const char *config_mode_name(int mode)
 {
     return (mode == MODE_STATIC) ? "static" : "dynamic";
+}
+
+static const char *const default_reflectors[] = {
+    "1.1.1.1", "1.0.0.1",
+    "8.8.8.8", "8.8.4.4",
+    "9.9.9.9", "9.9.9.10",
+    "94.140.14.15",  "94.140.14.140",
+    "208.67.220.220","208.67.222.222",
+    NULL
+};
+
+static void set_default_reflectors(cake_config_t *cfg)
+{
+    cfg->no_reflectors = 0;
+    for (int i = 0; default_reflectors[i] && i < MAX_REFLECTORS; i++) {
+        snprintf(cfg->reflectors[i], sizeof(cfg->reflectors[i]), "%s",
+                 default_reflectors[i]);
+        cfg->no_reflectors++;
+    }
 }
 
 void config_set_defaults(cake_config_t *cfg)
@@ -157,19 +264,7 @@ void config_set_defaults(cake_config_t *cfg)
     cfg->reflector_ping_interval_us = 300000;   /* 0.3 s */
 
     /* Built-in reflectors */
-    static const char *def_refs[] = {
-        "1.1.1.1", "1.0.0.1",
-        "8.8.8.8", "8.8.4.4",
-        "9.9.9.9", "9.9.9.10",
-        "94.140.14.15",  "94.140.14.140",
-        "208.67.220.220","208.67.222.222",
-        NULL
-    };
-    cfg->no_reflectors = 0;
-    for (int i = 0; def_refs[i] && i < MAX_REFLECTORS; i++) {
-        snprintf(cfg->reflectors[i], 64, "%s", def_refs[i]);
-        cfg->no_reflectors++;
-    }
+    set_default_reflectors(cfg);
 
     /* OWD thresholds (µs) */
     cfg->dl_avg_owd_delta_max_adjust_up_thr_us   = 10000;
@@ -225,25 +320,7 @@ void config_set_defaults(cake_config_t *cfg)
     cfg->if_up_check_interval_us             = 10000000; /* 10 s   */
     cfg->qdisc_stats_debug                   = 0;        /* silent */
 
-    /* ── CAKE qdisc options – "piece of cake" defaults ──────────
-     *
-     * These produce a well-behaved, general-purpose home-router CAKE
-     * setup without any SQM script involvement.
-     *
-     * Reasoning:
-     *   diffserv4   – 4-tin structure suits most home traffic mixes.
-     *   triple      – triple isolation prevents any one host/flow from
-     *                 starving others; best for shared connections.
-     *   nat         – mandatory for NAT routers; corrects flow IDs
-     *                 distorted by SNAT/masquerade.
-     *   wash        – strip DSCP on UL so the ISP cannot prioritise
-     *                 traffic unfairly. Applied to UL only (DL carries
-     *                 received markings).
-     *   overhead 0  – no extra framing overhead by default. Set to
-     *                 8 (PPPoE/PTM) or 18 (PPPoE/ATM) as appropriate.
-     *   split_gso 1 – essential for accurate per-packet scheduling;
-     *                 almost always desired.
-     */
+    /* ── CAKE qdisc options – "piece of cake" defaults ────────── */
     cfg->cake_overhead   = 0;              /* no overhead compensation */
     cfg->cake_mpu        = 0;              /* CAKE default             */
     cfg->cake_nat        = 1;              /* NAT-aware hashing ON     */
@@ -262,6 +339,222 @@ void config_set_defaults(cake_config_t *cfg)
     cfg->reflectors_file[0] = '\0';       /* disabled; use UCI list       */
 }
 
+/* ── reflector pool ─────────────────────────────────────────── */
+
+static uint32_t rng_state;
+
+static uint32_t rng_next(void)
+{
+    uint32_t x = rng_state;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    return rng_state = x;
+}
+
+static void rng_seed(void)
+{
+    int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    if (fd < 0 || read(fd, &rng_state, sizeof(rng_state)) != sizeof(rng_state))
+        rng_state = (uint32_t)time(NULL) ^ (uint32_t)getpid();
+    if (fd >= 0)
+        close(fd);
+    if (!rng_state)
+        rng_state = 0x9e3779b9u;
+}
+
+static int add_reflector(cake_config_t *cfg, const char *s, int *seen, int quiet)
+{
+    struct in_addr a;
+    char buf[64], canon[INET_ADDRSTRLEN];
+    size_t n = strcspn(s, " \t\r\n#,;");
+
+    if (n == 0 || n >= sizeof(buf))
+        return -1;
+    memcpy(buf, s, n);
+    buf[n] = '\0';
+
+    if (inet_pton(AF_INET, buf, &a) != 1) {
+        if (!quiet)
+            syslog(LOG_WARNING,
+                   "config: ignoring reflector '%s' (IPv4 address required)",
+                   buf);
+        return -1;
+    }
+
+    if (!inet_ntop(AF_INET, &a, canon, sizeof(canon)))
+        return -1;
+
+    for (int i = 0; i < cfg->no_reflectors; i++)
+        if (strcmp(cfg->reflectors[i], canon) == 0)
+            return 0;
+
+    (*seen)++;
+    if (cfg->no_reflectors < MAX_REFLECTORS) {
+        snprintf(cfg->reflectors[cfg->no_reflectors],
+                 sizeof(cfg->reflectors[cfg->no_reflectors]), "%s", canon);
+        cfg->no_reflectors++;
+    } else {
+        /* Reservoir sampling: random subset of large lists. */
+        uint32_t j = rng_next() % (uint32_t)*seen;
+        if (j < (uint32_t)MAX_REFLECTORS)
+            snprintf(cfg->reflectors[j],
+                     sizeof(cfg->reflectors[j]), "%s", canon);
+    }
+    return 1;
+}
+
+static void shuffle_reflectors(cake_config_t *cfg)
+{
+    for (int i = cfg->no_reflectors - 1; i > 0; i--) {
+        int j = (int)(rng_next() % (uint32_t)(i + 1));
+        char tmp[64];
+        memcpy(tmp, cfg->reflectors[i], sizeof(tmp));
+        memcpy(cfg->reflectors[i], cfg->reflectors[j], sizeof(tmp));
+        memcpy(cfg->reflectors[j], tmp, sizeof(tmp));
+    }
+}
+
+static void load_reflectors_file(cake_config_t *cfg)
+{
+    FILE *fp = fopen(cfg->reflectors_file, "re");
+    char line[256];
+    int seen = 0, before = cfg->no_reflectors, bad = 0;
+
+    if (!fp) {
+        syslog(LOG_WARNING,
+               "config: cannot open reflectors_file '%s', using reflector list",
+               cfg->reflectors_file);
+        return;
+    }
+
+    cfg->no_reflectors = 0;
+    while (fgets(line, sizeof(line), fp)) {
+        char *p = line;
+        for (;;) {
+            while (*p == ' ' || *p == '\t' || *p == '\r' ||
+                   *p == '\n' || *p == ',' || *p == ';')
+                p++;
+            if (!*p || *p == '#')
+                break;
+            char *tok = p;
+            while (*p && *p != ' ' && *p != '\t' && *p != '\r' &&
+                   *p != '\n' && *p != ',' && *p != ';' && *p != '#')
+                p++;
+            if (*p)
+                *p++ = '\0';
+            if (add_reflector(cfg, tok, &seen, 1) < 0)
+                bad++;
+        }
+    }
+    fclose(fp);
+
+    if (bad)
+        syslog(LOG_INFO,
+               "config: %s: skipped %d entries without a valid IPv4 address",
+               cfg->reflectors_file, bad);
+
+    if (cfg->no_reflectors == 0) {
+        syslog(LOG_WARNING,
+               "config: reflectors_file '%s' has no usable IPv4 entries",
+               cfg->reflectors_file);
+        cfg->no_reflectors = before;
+    } else {
+        syslog(LOG_INFO,
+               "config: loaded %d reflectors from '%s' (%d unique candidates)",
+               cfg->no_reflectors, cfg->reflectors_file, seen);
+        shuffle_reflectors(cfg);
+    }
+}
+
+/* ── validation ─────────────────────────────────────────────── */
+
+#define CLAMP(v, lo, hi) do { if ((v) < (lo)) (v) = (lo); \
+                              if ((v) > (hi)) (v) = (hi); } while (0)
+
+static int config_validate(cake_config_t *cfg)
+{
+    int ok = 1;
+
+    if (!cfg->ul_if[0] || !cfg->dl_if[0]) {
+        syslog(LOG_ERR, "config: dl_if and ul_if must be set");
+        ok = 0;
+    }
+    if (strcmp(cfg->ul_if, cfg->dl_if) == 0) {
+        syslog(LOG_ERR, "config: dl_if and ul_if must differ");
+        ok = 0;
+    }
+
+#define CHECK_RATES(d) \
+    if (cfg->min_##d##_shaper_rate_kbps < 64) \
+        cfg->min_##d##_shaper_rate_kbps = 64; \
+    if (cfg->min_##d##_shaper_rate_kbps > cfg->max_##d##_shaper_rate_kbps) { \
+        syslog(LOG_ERR, "config: min_" #d "_shaper_rate_kbps (%u) > max (%u)", \
+               cfg->min_##d##_shaper_rate_kbps, \
+               cfg->max_##d##_shaper_rate_kbps); \
+        ok = 0; \
+    } else { \
+        CLAMP(cfg->base_##d##_shaper_rate_kbps, \
+              cfg->min_##d##_shaper_rate_kbps, \
+              cfg->max_##d##_shaper_rate_kbps); \
+    }
+    CHECK_RATES(dl)
+    CHECK_RATES(ul)
+#undef CHECK_RATES
+
+    if (cfg->no_reflectors < 1) {
+        syslog(LOG_ERR, "config: no usable reflectors");
+        ok = 0;
+    }
+    CLAMP(cfg->no_pingers, 1, MAX_PINGERS);
+    if (cfg->no_pingers > cfg->no_reflectors && cfg->no_reflectors > 0) {
+        syslog(LOG_WARNING,
+               "config: no_pingers %d > reflectors %d, reducing",
+               cfg->no_pingers, cfg->no_reflectors);
+        cfg->no_pingers = cfg->no_reflectors;
+    }
+    if (cfg->ping_type != 0 && cfg->ping_type != 1)
+        cfg->ping_type = 0;
+
+    CLAMP(cfg->reflector_ping_interval_us, 10000, 10000000);
+    CLAMP(cfg->bufferbloat_detection_window, 1, 64);
+    CLAMP(cfg->bufferbloat_detection_thr, 1,
+          cfg->bufferbloat_detection_window);
+    CLAMP(cfg->reflector_misbehaving_detection_window, 1, 64);
+    CLAMP(cfg->reflector_misbehaving_detection_thr, 1,
+          cfg->reflector_misbehaving_detection_window);
+    CLAMP(cfg->stall_detection_thr, 1, 1000);
+
+    CLAMP(cfg->alpha_baseline_increase, 1, 1000000);
+    CLAMP(cfg->alpha_baseline_decrease, 1, 1000000);
+    CLAMP(cfg->alpha_delta_ewma, 1, 1000000);
+    CLAMP(cfg->high_load_thr, 10000, 1000000);
+
+    CLAMP(cfg->shaper_rate_min_adjust_down_bufferbloat, 100000, 1000000);
+    CLAMP(cfg->shaper_rate_max_adjust_down_bufferbloat, 100000, 1000000);
+    CLAMP(cfg->shaper_rate_min_adjust_up_load_high, 1000000, 2000000);
+    CLAMP(cfg->shaper_rate_max_adjust_up_load_high, 1000000, 2000000);
+    CLAMP(cfg->shaper_rate_adjust_down_load_low, 100000, 1000000);
+    CLAMP(cfg->shaper_rate_adjust_up_load_low, 1000000, 2000000);
+
+    CLAMP(cfg->monitor_achieved_rates_interval_us, 50000, 10000000);
+    CLAMP(cfg->reflector_health_check_interval_us, 100000, 3600000000LL);
+    CLAMP(cfg->if_up_check_interval_us, 1000000, 3600000000LL);
+    CLAMP(cfg->startup_wait_us, 0, 3600000000LL);
+    if (cfg->reflector_replacement_interval_us < 60000000)
+        cfg->reflector_replacement_interval_us = 60000000;
+    if (cfg->reflector_comparison_interval_us < 1000000)
+        cfg->reflector_comparison_interval_us = 1000000;
+
+    CLAMP(cfg->cake_diffserv, 0, 4);
+    CLAMP(cfg->cake_dl_flow_mode, 0, 7);
+    CLAMP(cfg->cake_ul_flow_mode, 0, 7);
+    CLAMP(cfg->cake_atm, 0, 2);
+    CLAMP(cfg->cake_ack_filter, 0, 2);
+
+    return ok ? 0 : -1;
+}
+
 /* ── UCI load ────────────────────────────────────────────────── */
 
 int config_load(const char *section_name, cake_config_t *cfg)
@@ -269,8 +562,10 @@ int config_load(const char *section_name, cake_config_t *cfg)
     struct uci_context *ctx;
     struct uci_package *pkg;
     struct uci_section *sec;
+    const char *v;
 
     config_set_defaults(cfg);
+    rng_seed();
 
     ctx = uci_alloc_context();
     if (!ctx) return -1;
@@ -297,11 +592,9 @@ int config_load(const char *section_name, cake_config_t *cfg)
      * an unknown/typo value falls back to the safe dynamic default instead
      * of silently becoming static.
      */
-    {
-        const char *_v = uci_get(ctx, sec, "mode");
-        cfg->mode = (_v && strcmp(_v, "static") == 0) ? MODE_STATIC
-                                                       : MODE_DYNAMIC;
-    }
+    v = uci_get(ctx, sec, "mode");
+    if (v)
+        cfg->mode = (strcmp(v, "static") == 0) ? MODE_STATIC : MODE_DYNAMIC;
 
     UCI_STR(dl_if,                      "dl_if");
     UCI_STR(ul_if,                      "ul_if");
@@ -321,16 +614,47 @@ int config_load(const char *section_name, cake_config_t *cfg)
     UCI_INT(no_pingers,                  "no_pingers");
     UCI_S_US(reflector_ping_interval_us, "reflector_ping_interval_s");
 
-    /* Reflectors list */
-    struct uci_option *refl_opt = uci_lookup_option(ctx, sec, "reflectors");
-    if (refl_opt && refl_opt->type == UCI_TYPE_LIST) {
-        int idx = 0;
-        struct uci_element *e;
-        uci_foreach_element(&refl_opt->v.list, e) {
-            if (idx >= MAX_REFLECTORS) break;
-            snprintf(cfg->reflectors[idx++], 64, "%s", e->name);
+    v = uci_get(ctx, sec, "ping_type");
+    if (v) {
+        if (strcasecmp(v, "timestamp") == 0 || strcmp(v, "1") == 0)
+            cfg->ping_type = 1;
+        else if (strcasecmp(v, "echo") == 0 || strcmp(v, "0") == 0)
+            cfg->ping_type = 0;
+        else {
+            log_bad_value("ping_type", v);
+            cfg->ping_type = 0;
         }
-        cfg->no_reflectors = idx;
+    }
+
+    /*
+     * Reflectors list: accept both repeated UCI list entries and a single
+     * whitespace/comma/semicolon-separated string.  Invalid entries are
+     * skipped and duplicates removed; if the list yields nothing usable,
+     * retain the built-in defaults.
+     */
+    {
+        struct uci_option *refl_opt =
+            uci_lookup_option(ctx, sec, "reflectors");
+        int seen = 0;
+        if (refl_opt && refl_opt->type == UCI_TYPE_LIST) {
+            cfg->no_reflectors = 0;
+            struct uci_element *e;
+            uci_foreach_element(&refl_opt->v.list, e)
+                (void)add_reflector(cfg, e->name, &seen, 0);
+        } else if (refl_opt && refl_opt->type == UCI_TYPE_STRING &&
+                   refl_opt->v.string) {
+            char *dup = strdup(refl_opt->v.string);
+            if (dup) {
+                cfg->no_reflectors = 0;
+                char *save = NULL;
+                for (char *tok = strtok_r(dup, " \t\r\n#,;", &save);
+                     tok; tok = strtok_r(NULL, " \t\r\n#,;", &save))
+                    (void)add_reflector(cfg, tok, &seen, 0);
+                free(dup);
+            }
+        }
+        if (cfg->no_reflectors == 0)
+            set_default_reflectors(cfg);
     }
 
     /* OWD thresholds: UCI in ms > µs */
@@ -388,16 +712,13 @@ int config_load(const char *section_name, cake_config_t *cfg)
     UCI_INT  (qdisc_stats_debug,                    "qdisc_stats_debug");
 
     /* ── CAKE qdisc options ─────────────────────────────────── */
-
-    /*
-     * cake_overhead: signed integer (bytes), stored directly.
-     * Sentinel INT32_MIN means "omit the attribute" (keep CAKE's default).
-     * UCI value "auto" or omission > leaves the default from set_defaults().
-     */
-    {
-        const char *_v = uci_get(ctx, sec, "cake_overhead");
-        if (_v)
-            cfg->cake_overhead = (int32_t)strtol(_v, NULL, 10);
+    v = uci_get(ctx, sec, "cake_overhead");
+    if (v) {
+        long n;
+        if (parse_long_strict(v, &n) == 0 && n >= INT32_MIN && n <= INT32_MAX)
+            cfg->cake_overhead = (int32_t)n;
+        else
+            log_bad_value("cake_overhead", v);
     }
 
     UCI_U32(cake_mpu,        "cake_mpu");
@@ -407,18 +728,21 @@ int config_load(const char *section_name, cake_config_t *cfg)
     UCI_INT(cake_diffserv,   "cake_diffserv");
     UCI_INT(cake_flow_mode,  "cake_flow_mode");
 
-    /*
-     * Direction-specific flow isolation.  UCI value -1 (or absent) means
-     * "use cake_flow_mode".  We detect absence by checking whether the
-     * option string is present in UCI; if absent we leave the default (-1).
-     */
-    {
-        const char *_v = uci_get(ctx, sec, "cake_dl_flow_mode");
-        if (_v) cfg->cake_dl_flow_mode = (int)strtol(_v, NULL, 10);
+    v = uci_get(ctx, sec, "cake_dl_flow_mode");
+    if (v) {
+        long n;
+        if (parse_long_strict(v, &n) == 0 && n >= -1 && n <= INT_MAX)
+            cfg->cake_dl_flow_mode = (int)n;
+        else
+            log_bad_value("cake_dl_flow_mode", v);
     }
-    {
-        const char *_v = uci_get(ctx, sec, "cake_ul_flow_mode");
-        if (_v) cfg->cake_ul_flow_mode = (int)strtol(_v, NULL, 10);
+    v = uci_get(ctx, sec, "cake_ul_flow_mode");
+    if (v) {
+        long n;
+        if (parse_long_strict(v, &n) == 0 && n >= -1 && n <= INT_MAX)
+            cfg->cake_ul_flow_mode = (int)n;
+        else
+            log_bad_value("cake_ul_flow_mode", v);
     }
 
     /* Resolve direction-specific values: fall back to cake_flow_mode if -1 */
@@ -430,72 +754,23 @@ int config_load(const char *section_name, cake_config_t *cfg)
     UCI_INT(cake_split_gso,  "cake_split_gso");
 
     /* cake_rtt_ms: UCI in ms > stored as µs (uint32_t) */
-    {
-        const char *_v = uci_get(ctx, sec, "cake_rtt_ms");
-        if (_v)
-            cfg->cake_rtt_us = (uint32_t)(strtoul(_v, NULL, 10) * 1000UL);
+    v = uci_get(ctx, sec, "cake_rtt_ms");
+    if (v) {
+        int64_t n;
+        if (parse_fixed(v, 1000LL, &n) == 0 &&
+            n >= 0 && n <= (int64_t)UINT32_MAX)
+            cfg->cake_rtt_us = (uint32_t)n;
+        else
+            log_bad_value("cake_rtt_ms", v);
     }
 
-    /* Pinger mode */
-    UCI_INT(ping_type,       "ping_type");
     UCI_STR(reflectors_file, "reflectors_file");
 
     uci_unload(ctx, pkg);
     uci_free_context(ctx);
 
-    /*
-     * Reflectors file override: if reflectors_file is set and readable,
-     * load IPs from it (one per line, '#' comments ignored), shuffle them
-     * with Fisher-Yates, and replace the UCI reflectors list.
-     *
-     * Done after UCI unload since it is pure file I/O; the shuffle gives
-     * reflector diversity across restarts which is important when pulling
-     * from a large list (e.g. https://github.com/tievolu/timestamp-reflectors).
-     */
-    if (cfg->reflectors_file[0] != '\0') {
-        FILE *fp = fopen(cfg->reflectors_file, "r");
-        if (fp) {
-            char line[64];
-            int  count = 0;
-            while (fgets(line, sizeof(line), fp) && count < MAX_REFLECTORS) {
-                /* Strip trailing newline / whitespace */
-                int len = (int)strlen(line);
-                while (len > 0 && (line[len-1] == '\n' || line[len-1] == '\r' ||
-                                   line[len-1] == ' '  || line[len-1] == '\t'))
-                    line[--len] = '\0';
-                if (len == 0 || line[0] == '#')
-                    continue;
-                snprintf(cfg->reflectors[count++], 64, "%s", line);
-            }
-            fclose(fp);
+    if (cfg->reflectors_file[0])
+        load_reflectors_file(cfg);
 
-            /* Fisher-Yates shuffle so each daemon restart picks a different
-             * active set from the large pool.
-             * Use /dev/urandom so rapid reboots within the same
-             * second don't produce the same reflector ordering every time. */
-            if (count > 1) {
-                unsigned int seed;
-                int urfd = open("/dev/urandom", O_RDONLY);
-                if (urfd >= 0) {
-                    if (read(urfd, &seed, sizeof(seed)) != sizeof(seed))
-                        seed = (unsigned int)time(NULL); /* fallback */
-                    close(urfd);
-                } else {
-                    seed = (unsigned int)time(NULL);
-                }
-                srand(seed);
-                for (int i = count - 1; i > 0; i--) {
-                    int j = rand() % (i + 1);
-                    char tmp[64];
-                    memcpy(tmp,                cfg->reflectors[i], 64);
-                    memcpy(cfg->reflectors[i], cfg->reflectors[j], 64);
-                    memcpy(cfg->reflectors[j], tmp,                64);
-                }
-            }
-            cfg->no_reflectors = count;
-        }
-        /* If the file cannot be opened, keep the UCI list as fallback. */
-    }
-
-    return 0;
+    return config_validate(cfg);
 }
