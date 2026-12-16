@@ -826,19 +826,21 @@ return view.extend({
         o.default = '0';
 
         o = moptDyn('advanced', form.Flag, 'log_records',
-            _('Log Structured Diagnostic Records'),
-            _('Emit DATA, SHAPER, LOAD, REFLECTOR and SUMMARY records to ' +
-              'syslog for each dynamic instance. DATA is emitted per ping ' +
-              'reply, so this can be noisy. Off by default; intended for ' +
-              'analysis captures.'));
+            _('Log Compact Diagnostic Records'),
+            _('Emit compact single-line JSON records (D, S, L, R, U tags) ' +
+              'to syslog for each dynamic instance: ping data, shaper ' +
+              'changes, load transitions, reflector events and a 5s ' +
+              'summary. D is emitted per ping reply, so this can still be ' +
+              'noisy. Off by default; intended for analysis captures.'));
         o.default = '0';
 
         o = moptDyn('advanced', form.Flag, 'log_census',
-            _('Log 5s Diagnostic Census'),
-            _('Emit a META record once at startup and a CENSUS record every ' +
-              '5 seconds to syslog: shaper/achieved rates, OWD, load, CAKE ' +
-              'tin totals and aggregate TCP socket statistics (no addresses ' +
-              'or ports). Off by default; intended for analysis captures.'));
+            _('Log 5s Compact Diagnostic Census'),
+            _('Emit a compact M JSON record once at startup and a compact C ' +
+              'record every 5 seconds to syslog: shaper/achieved rates, OWD, ' +
+              'load, CAKE tin totals and aggregate TCP socket statistics ' +
+              '(no addresses or ports). Off by default; intended for ' +
+              'analysis captures.'));
         o.default = '0';
 
         o = moptDyn('advanced', form.Value, 'stall_detection_thr',
