@@ -49,6 +49,7 @@ static void test_defaults(void)
     CHECK(c.no_reflectors == 10);
     CHECK(c.no_pingers == 6);
     CHECK(c.ping_type == 0);
+    CHECK(c.ping_dscp == 0);
     CHECK(c.reflector_ping_interval_us == 300000);
     CHECK(c.cake_overhead == 0);
     CHECK(c.cake_mpu == 0);
@@ -232,6 +233,27 @@ static void test_static_mode_and_derive(void)
     uci_test_set_string("ping_type", "garbage");
     CHECK(config_load("wan", &c) == 0);
     CHECK(c.ping_type == 0);
+
+    uci_test_reset();
+    uci_test_set_string("ping_dscp", "ef");
+    CHECK(config_load("wan", &c) == 0);
+    CHECK(c.ping_dscp == 46);
+    uci_test_reset();
+    uci_test_set_string("ping_dscp", "AF41");
+    CHECK(config_load("wan", &c) == 0);
+    CHECK(c.ping_dscp == 34);
+    uci_test_reset();
+    uci_test_set_string("ping_dscp", "63");
+    CHECK(config_load("wan", &c) == 0);
+    CHECK(c.ping_dscp == 63);
+    uci_test_reset();
+    uci_test_set_string("ping_dscp", "99");
+    CHECK(config_load("wan", &c) == 0);
+    CHECK(c.ping_dscp == 63);
+    uci_test_reset();
+    uci_test_set_string("ping_dscp", "garbage");
+    CHECK(config_load("wan", &c) == 0);
+    CHECK(c.ping_dscp == 0);
 }
 
 static void test_cake_string_enums_and_presets(void)

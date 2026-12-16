@@ -339,6 +339,7 @@ void config_set_defaults(cake_config_t *cfg)
 
     /* Pinger mode */
     cfg->ping_type = 0;                   /* ICMP echo (works everywhere) */
+    cfg->ping_dscp = 0;                   /* no DSCP marking              */
     cfg->reflectors_file[0] = '\0';       /* disabled; use UCI list       */
 }
 
@@ -523,6 +524,7 @@ static int config_validate(cake_config_t *cfg)
     }
     if (cfg->ping_type != 0 && cfg->ping_type != 1)
         cfg->ping_type = 0;
+    CLAMP(cfg->ping_dscp, 0, 63);
 
     CLAMP(cfg->reflector_ping_interval_us, 10000, 10000000);
     CLAMP(cfg->bufferbloat_detection_window, 1, 64);
@@ -589,6 +591,16 @@ static const struct name_val ack_tbl[] = {
 
 static const struct name_val atm_tbl[] = {
     { "noatm", 0 }, { "none", 0 }, { "atm", 1 }, { "ptm", 2 }, { NULL, 0 }
+};
+
+static const struct name_val dscp_tbl[] = {
+    { "default", 0 }, { "be", 0 }, { "cs0", 0 },
+    { "le", 1 }, { "cs1", 8 }, { "af11", 10 }, { "af12", 12 }, { "af13", 14 },
+    { "cs2", 16 }, { "af21", 18 }, { "af22", 20 }, { "af23", 22 },
+    { "cs3", 24 }, { "af31", 26 }, { "af32", 28 }, { "af33", 30 },
+    { "cs4", 32 }, { "af41", 34 }, { "af42", 36 }, { "af43", 38 },
+    { "cs5", 40 }, { "ef", 46 }, { "cs6", 48 }, { "cs7", 56 },
+    { NULL, 0 }
 };
 
 struct link_preset {
@@ -718,6 +730,10 @@ int config_load(const char *section_name, cake_config_t *cfg)
             cfg->ping_type = 0;
         }
     }
+
+    v = uci_get(ctx, sec, "ping_dscp");
+    if (v)
+        cfg->ping_dscp = parse_enum_strict("ping_dscp", v, dscp_tbl, 0);
 
     /*
      * Reflectors list: accept both repeated UCI list entries and a single

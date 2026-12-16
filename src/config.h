@@ -297,6 +297,14 @@ typedef struct {
     int      ping_type;
 
     /*
+     * ping_dscp – DSCP value applied to outgoing ICMP measurement packets
+     * (IPPROTO_IP / IP_TOS, DSCP << 2). 0 = leave the socket default.
+     * UCI accepts 0..63 or a symbolic name (ef, af11, cs6, le, ...).
+     * UCI option: ping_dscp
+     */
+    int      ping_dscp;
+
+    /*
      * reflectors_file – path to a plain-text file of reflector IP addresses,
      * one per line. Lines starting with '#' and blank lines are ignored.
      *
