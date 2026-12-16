@@ -27,6 +27,7 @@
  *   • Reflector health monitoring with automatic replacement
  */
 
+#define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,6 +44,7 @@
 #include <net/if.h>
 #include <netinet/ip.h>
 #include <netinet/ip_icmp.h>
+#include <linux/filter.h>
 
 #include <libubox/uloop.h>
 
@@ -109,6 +111,8 @@ typedef struct {
     int64_t  t_sent_us;      /* monotonic µs at send time (for RTT if needed) */
     uint32_t originate_ms;   /* ms-since-midnight sent in originate field      */
     int      reflector_idx;  /* which active reflector this ping was sent to   */
+    uint16_t seq;            /* sequence stored in this slot (wrap guard)      */
+    int      active;         /* slot holds an outstanding ping                 */
 } ping_seq_slot_t;
 
 /* ────────────────────────────────────────────────────────────── */
@@ -1204,9 +1208,13 @@ static void icmp_reply_cb(struct uloop_fd *ufd, unsigned int events)
             }
             if (ridx < 0) continue;
 
+            /* Reject a spoofed/reflected reply whose payload names another
+             * reflector (ridx_be is corrupted or not from our request). */
+            if (ntohs(pl->ridx_be) != (uint16_t)ridx) continue;
+
             int64_t t_sent_us = (int64_t)read_be64(pl->t_sent_be64);
             int64_t rtt_us    = t_now_us - t_sent_us;
-            if (rtt_us <= 0) continue;
+            if (rtt_us <= 0 || rtt_us > 30000000LL) continue;
 
             /* RTT/2 – symmetric OWD estimate */
             int64_t owd_us = rtt_us / 2;
@@ -1246,7 +1254,9 @@ static void icmp_reply_cb(struct uloop_fd *ufd, unsigned int events)
             ping_seq_slot_t *slot = &ar->ping_seq_ring[seq % PING_SEQ_RING];
 
             /* Validate that this reply matches the slot we stored */
-            if (slot->reflector_idx < 0 || slot->t_sent_us == 0) continue;
+            if (!slot->active || slot->seq != seq ||
+                slot->reflector_idx < 0 || slot->t_sent_us == 0)
+                continue;
 
             /* Verify source IP matches what we expected for this slot */
             int ridx = slot->reflector_idx;
@@ -1258,6 +1268,12 @@ static void icmp_reply_cb(struct uloop_fd *ufd, unsigned int events)
             uint32_t recv_ms   = ntohl(tsb->receive);
             uint32_t tx_ms     = ntohl(tsb->transmit);
             uint32_t local_ms  = ms_since_midnight_realtime();
+
+            /* RFC 792: the reflector echoes originate verbatim. */
+            if (ntohl(tsb->originate) != orig_ms)
+                continue;
+            if (recv_ms == 0 || tx_ms == 0)
+                continue;
 
             /*
              * Sanity: reject if receive < originate by more than 5 s
@@ -1274,8 +1290,10 @@ static void icmp_reply_cb(struct uloop_fd *ufd, unsigned int events)
             int64_t dl_owd_us = (int64_t)dl_ms * 1000LL;
 
             /* Consume slot so stale replies don't double-count */
-            slot->t_sent_us    = 0;
+            slot->t_sent_us     = 0;
             slot->reflector_idx = -1;
+            slot->seq           = 0;
+            slot->active        = 0;
 
             process_owd(ar, ridx, dl_owd_us, ul_owd_us, t_now_us);
         }
@@ -1337,6 +1355,8 @@ static void ping_timer_cb(struct uloop_timeout *t)
         slot->t_sent_us     = t_sent_us;
         slot->originate_ms  = orig_ms;
         slot->reflector_idx = ridx;
+        slot->seq           = seq;
+        slot->active        = 1;
 
         (void)sendto(ar->icmp_sock, pkt, sizeof(pkt), 0,
                      (struct sockaddr *)&dst, sizeof(dst));
@@ -1388,7 +1408,15 @@ static void refresh_reflector_addrs(autorate_t *ar)
 
 static int start_pinger(autorate_t *ar)
 {
-    ar->icmp_sock = socket(AF_INET, SOCK_RAW, IPPROTO_ICMP);
+    /* Use getpid() only — PIDs are unique per instance, so XOR-ing
+     * with time(NULL) only introduces collision risk on fast reboots. */
+    ar->ping_id     = (uint16_t)(getpid() & 0xFFFF);
+    ar->ping_seq    = 0;
+    ar->ping_rr_idx = 0;
+
+    ar->icmp_sock = socket(AF_INET,
+                           SOCK_RAW | SOCK_NONBLOCK | SOCK_CLOEXEC,
+                           IPPROTO_ICMP);
     if (ar->icmp_sock < 0)
         return -1;
 
@@ -1411,22 +1439,58 @@ static int start_pinger(autorate_t *ar)
         }
     }
 
+    /*
+     * Kernel-side filtering: only our echo/timestamp replies for this
+     * ping ID should wake the event loop.  Filtering in BPF avoids
+     * waking this daemon for every reply belonging to other processes
+     * (busy routers with several ping-based tools).
+     */
+    {
+        struct {
+            uint32_t data;
+        } icmp_filt;
+        icmp_filt.data = ~((1u << ICMP_ECHOREPLY) |
+                           (1u << ICMP_TIMESTAMPREPLY));
+        if (setsockopt(ar->icmp_sock, SOL_RAW, 1 /* ICMP_FILTER */,
+                       &icmp_filt, sizeof(icmp_filt)) < 0)
+            syslog(LOG_DEBUG, "icmp: ICMP_FILTER: %m");
+
+        struct sock_filter code[] = {
+            BPF_STMT(BPF_LDX | BPF_B | BPF_MSH, 0),
+            BPF_STMT(BPF_LD | BPF_B | BPF_IND, 0),
+            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, ICMP_ECHOREPLY, 1, 0),
+            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, ICMP_TIMESTAMPREPLY, 0, 3),
+            BPF_STMT(BPF_LD | BPF_H | BPF_IND, 4),
+            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, ar->ping_id, 0, 1),
+            BPF_STMT(BPF_RET | BPF_K, 0xffff),
+            BPF_STMT(BPF_RET | BPF_K, 0),
+        };
+        struct sock_fprog prog = {
+            .len = (unsigned short)(sizeof(code) / sizeof(code[0])),
+            .filter = code,
+        };
+        if (setsockopt(ar->icmp_sock, SOL_SOCKET, SO_ATTACH_FILTER,
+                       &prog, sizeof(prog)) < 0)
+            syslog(LOG_DEBUG, "icmp: SO_ATTACH_FILTER: %m");
+
+        /* Drain anything queued before the filter was installed. */
+        char junk[512];
+        while (recv(ar->icmp_sock, junk, sizeof(junk), 0) > 0)
+            ;
+    }
+
     set_nonblocking(ar->icmp_sock);
 
     ar->icmp_ufd.fd = ar->icmp_sock;
     ar->icmp_ufd.cb = icmp_reply_cb;
     uloop_fd_add(&ar->icmp_ufd, ULOOP_READ | ULOOP_EDGE_TRIGGER);
 
-    /* Use getpid() only — PIDs are unique per instance, so XOR-ing
-     * with time(NULL) only introduces collision risk on fast reboots. */
-    ar->ping_id     = (uint16_t)(getpid() & 0xFFFF);
-    ar->ping_seq    = 0;
-    ar->ping_rr_idx = 0;
-
     /* Mark all ring slots as unused */
     for (int i = 0; i < PING_SEQ_RING; i++) {
         ar->ping_seq_ring[i].t_sent_us     = 0;
         ar->ping_seq_ring[i].reflector_idx = -1;
+        ar->ping_seq_ring[i].seq           = 0;
+        ar->ping_seq_ring[i].active        = 0;
     }
 
     refresh_reflector_addrs(ar);
