@@ -2,7 +2,7 @@ CC      ?= gcc
 CFLAGS  ?= -O2 -pipe -Wall -Wextra -std=c11
 LDFLAGS ?= -lubox -lubus -luci
 
-SRCS = main.c config.c control.c history.c instance_lock.c rate_monitor.c records.c tc_netlink.c ubus_status.c
+SRCS = main.c config.c control.c history.c instance_lock.c rate_monitor.c records.c tcp_census.c tc_netlink.c ubus_status.c
 OBJS = $(SRCS:.c=.o)
 BIN  = antilag
 
@@ -20,10 +20,11 @@ clean:
 	rm -f $(OBJS) $(BIN)
 
 # Header dependencies
-main.o:         main.c config.h control.h history.h instance_lock.h rate_monitor.h tc_netlink.h ubus_status.h
+main.o:         main.c config.h control.h history.h instance_lock.h rate_monitor.h records.h tcp_census.h tc_netlink.h ubus_status.h
 history.o:      history.c history.h
 instance_lock.o: instance_lock.c instance_lock.h
 records.o: records.c records.h
+tcp_census.o: tcp_census.c tcp_census.h
 config.o:       config.c config.h tc_netlink.h
 control.o:      control.c control.h
 rate_monitor.o: rate_monitor.c rate_monitor.h
