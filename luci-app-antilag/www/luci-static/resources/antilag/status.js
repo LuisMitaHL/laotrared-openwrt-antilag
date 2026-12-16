@@ -489,6 +489,10 @@ function buildWarnings(st, sid) {
     if (!st.cake_dl || !st.cake_ul)
         add('warn', _('CAKE qdisc statistics unavailable for one or both directions.'));
 
+    if (st.tcp_tc && st.tcp_tc.enabled && !st.tcp_tc.ok)
+        add('warn', _('TCP/TC BPF unavailable (echo fallback)') + ': ' +
+            (st.tcp_tc.reason || _('unknown error')));
+
     if (!warnings.length)
         return null;
 

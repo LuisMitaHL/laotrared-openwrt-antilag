@@ -61,6 +61,9 @@ static void test_defaults(void)
     CHECK(c.reflector_owd_delta_ewma_delta_thr_us == 20000);
     CHECK(c.log_records == 0);
     CHECK(c.log_census == 0);
+    CHECK(c.tcp_tc_shadow == 0);
+    CHECK(c.tcp_delay_attribution == 0);
+    CHECK(c.ul_congest_ack_share == 0);
     assert_unique_valid_reflectors(&c);
 }
 
@@ -81,6 +84,9 @@ static void test_safe_parsing_and_clamps(void)
     uci_test_set_string("retain_reflector_stats", "7");
     uci_test_set_string("log_records", "7");
     uci_test_set_string("log_census", "7");
+    uci_test_set_string("tcp_tc_shadow", "2");
+    uci_test_set_string("tcp_delay_attribution", "2");
+    uci_test_set_string("ul_congest_ack_share", "2");
     CHECK(config_load("wan", &c) == 0);
     CHECK(c.reflector_ping_interval_us == 300000);
     CHECK(c.monitor_achieved_rates_interval_us == 200500);
@@ -95,6 +101,9 @@ static void test_safe_parsing_and_clamps(void)
     CHECK(c.retain_reflector_stats == 1);
     CHECK(c.log_records == 1);
     CHECK(c.log_census == 1);
+    CHECK(c.tcp_tc_shadow == 1);
+    CHECK(c.tcp_delay_attribution == 1);
+    CHECK(c.ul_congest_ack_share == 1);
 }
 
 static void test_invalid_rejected(void)

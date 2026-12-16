@@ -348,6 +348,9 @@ void config_set_defaults(cake_config_t *cfg)
     cfg->qdisc_stats_debug                   = 0;        /* silent */
     cfg->log_records                         = 0;        /* opt-in */
     cfg->log_census                          = 0;        /* opt-in */
+    cfg->tcp_tc_shadow                       = 0;        /* opt-in */
+    cfg->tcp_delay_attribution               = 0;        /* opt-in */
+    cfg->ul_congest_ack_share                = 0;        /* opt-in */
 
     /* ── CAKE qdisc options – "piece of cake" defaults ────────── */
     cfg->cake_overhead   = 0;              /* no overhead compensation */
@@ -593,6 +596,9 @@ static int config_validate(cake_config_t *cfg)
     CLAMP(cfg->cake_mq, 0, 1);
     CLAMP(cfg->log_records, 0, 1);
     CLAMP(cfg->log_census, 0, 1);
+    CLAMP(cfg->tcp_tc_shadow, 0, 1);
+    CLAMP(cfg->tcp_delay_attribution, 0, 1);
+    CLAMP(cfg->ul_congest_ack_share, 0, 1);
 
     return ok ? 0 : -1;
 }
@@ -865,6 +871,9 @@ int config_load(const char *section_name, cake_config_t *cfg)
     UCI_INT  (qdisc_stats_debug,                    "qdisc_stats_debug");
     UCI_INT  (log_records,                          "log_records");
     UCI_INT  (log_census,                           "log_census");
+    UCI_INT  (tcp_tc_shadow,                        "tcp_tc_shadow");
+    UCI_INT  (tcp_delay_attribution,                "tcp_delay_attribution");
+    UCI_INT  (ul_congest_ack_share,                 "ul_congest_ack_share");
 
     /* ── CAKE qdisc options ─────────────────────────────────── */
     v = uci_get(ctx, sec, "cake_overhead");

@@ -136,6 +136,22 @@ config antilag 'wan'
     #   0 = off (default), 1 = enabled
     option log_census                         '0'
 
+    # ── Phase 5 TCP/TC visibility and policy (all opt-in) ────
+    # Requires the antilag_tc.o TC BPF object and kernel cls_bpf
+    # support (kmod-sched-bpf).  If loading fails the daemon logs a
+    # warning and keeps shaping from ICMP/echo OWD.
+    #
+    # tcp_tc_shadow: passive TC observer only.  Counts TCP packets,
+    # pure ACKs, and header-inferred TCP RTT samples; no policy changes.
+    option tcp_tc_shadow                      '0'
+    # tcp_delay_attribution: when fresh TCP timestamp samples and CAKE
+    # per-direction delay agree on one culprit, only that direction may
+    # down-adjust for bufferbloat.  Low coverage falls back to echo OWD.
+    option tcp_delay_attribution              '0'
+    # ul_congest_ack_share: mark pure uplink TCP ACKs into CAKE's
+    # latency-sensitive tin so ACKs are not starved during upload bloat.
+    option ul_congest_ack_share               '0'
+
     # ── Pinger mode ─────────────────────────────────────────
     # ping_type: ICMP packet type used for OWD measurement.
     #

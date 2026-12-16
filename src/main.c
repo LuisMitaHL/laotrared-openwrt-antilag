@@ -59,6 +59,7 @@
 #include "instance_lock.h"
 #include "rate_monitor.h"
 #include "tcp_census.h"
+#include "tcp_tc.h"
 #include "tc_netlink.h"
 #include "ubus_status.h"
 
@@ -70,6 +71,10 @@
 
 #ifndef ANTILAG_VERSION
 #define ANTILAG_VERSION "1.0.0"
+#endif
+
+#ifndef ANTILAG_TC_BPF_OBJ
+#define ANTILAG_TC_BPF_OBJ "/usr/lib/bpf/antilag_tc.o"
 #endif
 
 #define LOAD_IDLE 0
@@ -164,6 +169,12 @@ typedef struct {
     cake_config_t   cfg;
     rate_monitor_t  rm;
     tc_nl_ctx_t    *tc_nl;
+
+    /* Phase 5 TCP/TC observation + policy state */
+    tcp_tc_t       *tcp_tc;
+    tcp_tc_stats_t  tcp_tc_stats;
+    int             tcp_tc_blamed;      /* -1 = fail closed/none, 0 = DL, 1 = UL */
+    char            tcp_tc_error[160];
 
     /* Shaper rates (kbps) */
     uint32_t shaper_rate_kbps[2];
@@ -694,6 +705,63 @@ static void fprint_json_string(FILE *f, const char *s)
     fputc('"', f);
 }
 
+static int tcp_tc_enabled(const autorate_t *ar)
+{
+    return ar->cfg.tcp_tc_shadow || ar->cfg.tcp_delay_attribution ||
+           ar->cfg.ul_congest_ack_share;
+}
+
+static void fprint_tcp_tc_status(FILE *f, const autorate_t *ar)
+{
+    const tcp_tc_stats_t *s = &ar->tcp_tc_stats;
+    const char *reason = s->reason[0] ? s->reason
+        : ar->tcp_tc_error[0] ? ar->tcp_tc_error
+        : tcp_tc_enabled(ar) ? "not attached" : "disabled";
+    uint64_t rtt_avg = s->rtt_samples ? s->rtt_sum_us / s->rtt_samples : 0;
+
+    fprintf(f,
+        ",\n"
+        "  \"tcp_tc\": {\n"
+        "    \"enabled\": %d,\n"
+        "    \"ok\": %d,\n"
+        "    \"shadow\": %d,\n"
+        "    \"delay_attribution\": %d,\n"
+        "    \"ul_congest_ack_share\": %d,\n"
+        "    \"ack_priority\": 0x%x,\n"
+        "    \"blamed\": \"%s\",\n"
+        "    \"packets\": %llu,\n"
+        "    \"bytes\": %llu,\n"
+        "    \"tcp_packets\": %llu,\n"
+        "    \"pure_ack_packets\": %llu,\n"
+        "    \"pure_ack_bytes\": %llu,\n"
+        "    \"rtt_samples\": %llu,\n"
+        "    \"rtt_sum_us\": %llu,\n"
+        "    \"rtt_avg_us\": %llu,\n"
+        "    \"rtt_min_us\": %llu,\n"
+        "    \"rtt_max_us\": %llu,\n"
+        "    \"rtt_last_us\": %u,\n"
+        "    \"reason\": ",
+        tcp_tc_enabled(ar) ? 1 : 0, s->ok ? 1 : 0,
+        ar->cfg.tcp_tc_shadow ? 1 : 0,
+        ar->cfg.tcp_delay_attribution ? 1 : 0,
+        ar->cfg.ul_congest_ack_share ? 1 : 0,
+        s->ack_priority,
+        tcp_tc_blamed_name(ar->tcp_tc_blamed),
+        (unsigned long long)s->packets,
+        (unsigned long long)s->bytes,
+        (unsigned long long)s->tcp_packets,
+        (unsigned long long)s->pure_ack_packets,
+        (unsigned long long)s->pure_ack_bytes,
+        (unsigned long long)s->rtt_samples,
+        (unsigned long long)s->rtt_sum_us,
+        (unsigned long long)rtt_avg,
+        (unsigned long long)s->rtt_min_us,
+        (unsigned long long)s->rtt_max_us,
+        s->rtt_last_us);
+    fprint_json_string(f, reason);
+    fprintf(f, "\n  }");
+}
+
 static void write_status_file(autorate_t *ar)
 {
     /*
@@ -862,6 +930,8 @@ static void write_status_file(autorate_t *ar)
     if (have_ul)
         fprint_qdisc_stats(f, "cake_ul", &ul_stats);
 
+    fprint_tcp_tc_status(f, ar);
+
     fprintf(f, "\n}\n");
 
     fclose(f);
@@ -941,6 +1011,39 @@ static void ubus_add_dir(struct blob_buf *b, const char *name, autorate_t *ar,
         blobmsg_add_u32(b, "active_queues", st->active_queues);
         ubus_add_tins(b, st);
     }
+    blobmsg_close_table(b, t);
+}
+
+static void ubus_add_tcp_tc(struct blob_buf *b, const autorate_t *ar)
+{
+    const tcp_tc_stats_t *s = &ar->tcp_tc_stats;
+    const char *reason = s->reason[0] ? s->reason
+        : ar->tcp_tc_error[0] ? ar->tcp_tc_error
+        : tcp_tc_enabled(ar) ? "not attached" : "disabled";
+    uint64_t rtt_avg = s->rtt_samples ? s->rtt_sum_us / s->rtt_samples : 0;
+
+    void *t = blobmsg_open_table(b, "tcp_tc");
+    blobmsg_add_u8(b, "enabled", tcp_tc_enabled(ar) ? 1 : 0);
+    blobmsg_add_u8(b, "ok", s->ok ? 1 : 0);
+    blobmsg_add_u8(b, "shadow", ar->cfg.tcp_tc_shadow ? 1 : 0);
+    blobmsg_add_u8(b, "delay_attribution",
+                   ar->cfg.tcp_delay_attribution ? 1 : 0);
+    blobmsg_add_u8(b, "ul_congest_ack_share",
+                   ar->cfg.ul_congest_ack_share ? 1 : 0);
+    blobmsg_add_u32(b, "ack_priority", s->ack_priority);
+    blobmsg_add_string(b, "blamed", tcp_tc_blamed_name(ar->tcp_tc_blamed));
+    blobmsg_add_u64(b, "packets", s->packets);
+    blobmsg_add_u64(b, "bytes", s->bytes);
+    blobmsg_add_u64(b, "tcp_packets", s->tcp_packets);
+    blobmsg_add_u64(b, "pure_ack_packets", s->pure_ack_packets);
+    blobmsg_add_u64(b, "pure_ack_bytes", s->pure_ack_bytes);
+    blobmsg_add_u64(b, "rtt_samples", s->rtt_samples);
+    blobmsg_add_u64(b, "rtt_sum_us", s->rtt_sum_us);
+    blobmsg_add_u64(b, "rtt_avg_us", rtt_avg);
+    blobmsg_add_u64(b, "rtt_min_us", s->rtt_min_us);
+    blobmsg_add_u64(b, "rtt_max_us", s->rtt_max_us);
+    blobmsg_add_u32(b, "rtt_last_us", s->rtt_last_us);
+    blobmsg_add_string(b, "reason", reason);
     blobmsg_close_table(b, t);
 }
 
@@ -1050,6 +1153,7 @@ static int fill_ubus_status(struct blob_buf *b, void *priv)
         blobmsg_close_table(b, ht);
     }
     blobmsg_close_array(b, harr);
+    ubus_add_tcp_tc(b, ar);
     return 0;
 }
 
@@ -1255,6 +1359,43 @@ static int cake_setup(autorate_t *ar)
     }
     if (ok_ul || (ok_dl && !need_ul))
         ar_clear_error(ar);
+
+    /*
+     * Attach the passive TC observer after the CAKE/clsact plumbing is
+     * in place.  Failure is reported in status/ubus but never blocks
+     * shaping: the ICMP/echo control loop is the always-available
+     * fallback.
+     */
+    if (tcp_tc_enabled(ar)) {
+        char err[sizeof(ar->tcp_tc_error)] = "";
+        uint32_t prio = tcp_tc_ack_priority(c->cake_diffserv);
+        ar->tcp_tc = tcp_tc_start(c->ul_if, ANTILAG_TC_BPF_OBJ,
+                                  c->tcp_tc_shadow,
+                                  c->tcp_delay_attribution,
+                                  prio, c->ul_congest_ack_share,
+                                  err, sizeof(err));
+        memset(&ar->tcp_tc_stats, 0, sizeof(ar->tcp_tc_stats));
+        ar->tcp_tc_stats.shadow = c->tcp_tc_shadow;
+        ar->tcp_tc_stats.delay_attribution = c->tcp_delay_attribution;
+        ar->tcp_tc_stats.ul_congest_ack_share = c->ul_congest_ack_share;
+        ar->tcp_tc_stats.ack_priority = prio;
+        ar->tcp_tc_blamed = -1;
+        if (!ar->tcp_tc) {
+            snprintf(ar->tcp_tc_error, sizeof(ar->tcp_tc_error), "%s",
+                     err[0] ? err : "TC BPF setup failed");
+            snprintf(ar->tcp_tc_stats.reason,
+                     sizeof(ar->tcp_tc_stats.reason), "%s",
+                     ar->tcp_tc_error);
+            syslog(LOG_WARNING,
+                   "instance '%s': TCP TC BPF unavailable on %s (echo fallback): %s",
+                   ar->cfg.instance_id, c->ul_if, ar->tcp_tc_error);
+        } else {
+            ar->tcp_tc_error[0] = '\0';
+            ar->tcp_tc_stats.ok = 1;
+            snprintf(ar->tcp_tc_stats.reason,
+                     sizeof(ar->tcp_tc_stats.reason), "attached");
+        }
+    }
     return 0;
 }
 
@@ -1267,6 +1408,16 @@ static int cake_setup(autorate_t *ar)
 static void cake_teardown(autorate_t *ar)
 {
     cake_config_t *c = &ar->cfg;
+
+    if (ar->tcp_tc) {
+        tcp_tc_stop(ar->tcp_tc);
+        ar->tcp_tc = NULL;
+    }
+    memset(&ar->tcp_tc_stats, 0, sizeof(ar->tcp_tc_stats));
+    ar->tcp_tc_blamed = -1;
+    if (tcp_tc_enabled(ar))
+        snprintf(ar->tcp_tc_stats.reason,
+                 sizeof(ar->tcp_tc_stats.reason), "detached");
 
     if (ar->dl_setup_done) {
         tc_dl_teardown(ar->tc_nl, c->ul_if, c->dl_if, ar->created_ifb);
@@ -1568,7 +1719,8 @@ static void update_compensation(autorate_t *ar)
 /* ────────────────────────────────────────────────────────────── */
 /*  Rate adjustment                                               */
 /* ────────────────────────────────────────────────────────────── */
-static void adjust_shaper_rate(autorate_t *ar, int dir, int64_t t_now_us)
+static void adjust_shaper_rate(autorate_t *ar, int dir, int64_t t_now_us,
+                               int skip_bb_down)
 {
     cake_config_t *c    = &ar->cfg;
     uint32_t base       = (dir == DIR_DL) ? c->base_dl_shaper_rate_kbps
@@ -1580,6 +1732,8 @@ static void adjust_shaper_rate(autorate_t *ar, int dir, int64_t t_now_us)
     switch (ar->load_condition[dir]) {
 
     case LOAD_BB: {
+        if (skip_bb_down)
+            break;
         if (t_now_us - ar->t_last_bufferbloat_us[dir] <
                 c->bufferbloat_refractory_period_us)
             break;
@@ -1877,8 +2031,18 @@ static void process_owd(autorate_t *ar,
     ar->global_timeout             = 0;
     ar->stall_fresh                = 1;
 
-    adjust_shaper_rate(ar, DIR_DL, t_now_us);
-    adjust_shaper_rate(ar, DIR_UL, t_now_us);
+    /*
+     * 5c fail-closed attribution: when TCP timestamps have fresh
+     * coverage and CAKE per-direction delay names one side, only that
+     * side may down-adjust for bufferbloat.  Otherwise (-1) both
+     * directions keep the original echo-OWD behavior.
+     */
+    int attr_active = c->tcp_delay_attribution && ar->tcp_tc &&
+                      ar->tcp_tc_blamed >= 0;
+    adjust_shaper_rate(ar, DIR_DL, t_now_us,
+                       attr_active && ar->tcp_tc_blamed != DIR_DL);
+    adjust_shaper_rate(ar, DIR_UL, t_now_us,
+                       attr_active && ar->tcp_tc_blamed != DIR_UL);
 
     if (c->enable_sleep_function) {
         if (ar->load_condition[DIR_DL] == LOAD_IDLE &&
@@ -2747,6 +2911,84 @@ static void sample_cake_achieved_rates(autorate_t *ar, int64_t now)
     }
 }
 
+static void sample_tcp_tc(autorate_t *ar)
+{
+    tcp_tc_stats_t prev = ar->tcp_tc_stats;
+    if (!tcp_tc_enabled(ar)) {
+        ar->tcp_tc_stats.ok = 0;
+        snprintf(ar->tcp_tc_stats.reason,
+                 sizeof(ar->tcp_tc_stats.reason), "disabled");
+        ar->tcp_tc_blamed = -1;
+        return;
+    }
+    if (!ar->tcp_tc) {
+        ar->tcp_tc_stats.ok = 0;
+        ar->tcp_tc_blamed = -1;
+        return;
+    }
+
+    tcp_tc_stats_t poll = ar->tcp_tc_stats;
+    poll.shadow = ar->cfg.tcp_tc_shadow;
+    poll.delay_attribution = ar->cfg.tcp_delay_attribution;
+    poll.ul_congest_ack_share = ar->cfg.ul_congest_ack_share;
+    poll.ack_priority = tcp_tc_ack_priority(ar->cfg.cake_diffserv);
+    if (!poll.reason[0])
+        snprintf(poll.reason, sizeof(poll.reason), "attached");
+    if (tcp_tc_poll(ar->tcp_tc, &poll) < 0) {
+        ar->tcp_tc_stats.ok = 0;
+        snprintf(ar->tcp_tc_stats.reason,
+                 sizeof(ar->tcp_tc_stats.reason), "stats read failed");
+        ar->tcp_tc_blamed = -1;
+        return;
+    }
+    poll.ok = 1;
+    if (!poll.reason[0])
+        snprintf(poll.reason, sizeof(poll.reason), "attached");
+    ar->tcp_tc_stats = poll;
+
+    /* Window deltas prove fresh coverage for attribution; counters are
+     * cumulative in status, but stale samples must not keep blaming. */
+    tcp_tc_stats_t win = poll;
+    win.packets = poll.packets >= prev.packets
+                ? poll.packets - prev.packets : poll.packets;
+    win.bytes = poll.bytes >= prev.bytes
+              ? poll.bytes - prev.bytes : poll.bytes;
+    win.tcp_packets = poll.tcp_packets >= prev.tcp_packets
+                    ? poll.tcp_packets - prev.tcp_packets : poll.tcp_packets;
+    win.rtt_samples = poll.rtt_samples >= prev.rtt_samples
+                    ? poll.rtt_samples - prev.rtt_samples : poll.rtt_samples;
+    win.rtt_sum_us = poll.rtt_sum_us >= prev.rtt_sum_us
+                   ? poll.rtt_sum_us - prev.rtt_sum_us : poll.rtt_sum_us;
+    win.pure_ack_packets = poll.pure_ack_packets >= prev.pure_ack_packets
+                         ? poll.pure_ack_packets - prev.pure_ack_packets
+                         : poll.pure_ack_packets;
+
+    ar->tcp_tc_blamed = -1;
+    if (!ar->cfg.tcp_delay_attribution || !ar->tc_nl)
+        return;
+
+    cake_qdisc_stats_t dl = { 0 }, ul = { 0 };
+    int have_dl = ar->dl_setup_done &&
+        tc_cake_get_stats(ar->tc_nl, ar->cfg.dl_if, &dl) == 0;
+    int have_ul = ar->ul_setup_done &&
+        tc_cake_get_stats(ar->tc_nl, ar->cfg.ul_if, &ul) == 0;
+    if (!have_dl || !have_ul)
+        return;
+
+    uint32_t dl_delay = 0, ul_delay = 0;
+    for (int i = 0; i < dl.tin_cnt && i < 8; i++)
+        if (dl.tins[i].avg_delay_us > dl_delay)
+            dl_delay = dl.tins[i].avg_delay_us;
+    for (int i = 0; i < ul.tin_cnt && i < 8; i++)
+        if (ul.tins[i].avg_delay_us > ul_delay)
+            ul_delay = ul.tins[i].avg_delay_us;
+
+    int blamed = -1;
+    if (tcp_tc_blame_direction(&win, dl_delay, have_dl,
+                               ul_delay, have_ul, &blamed) == 0)
+        ar->tcp_tc_blamed = blamed;
+}
+
 static void rate_timer_cb(struct uloop_timeout *t)
 {
     autorate_t    *ar = container_of(t, autorate_t, rate_timer);
@@ -2778,6 +3020,7 @@ static void rate_timer_cb(struct uloop_timeout *t)
 
     int64_t now = now_us();
     sample_cake_achieved_rates(ar, now);
+    sample_tcp_tc(ar);
 
     ar->achieved_rate_updated[DIR_DL] = 1;
     ar->achieved_rate_updated[DIR_UL] = 1;
@@ -3385,6 +3628,7 @@ static int daemon_run(const char *section)
 
     ar.ping_response_interval_us =
         ar.cfg.reflector_ping_interval_us / ar.no_active_reflectors;
+    ar.tcp_tc_blamed = -1;
 
     /* ── Open netlink socket ─────────────────────────────────── */
     ar.tc_nl = tc_nl_open();

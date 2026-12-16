@@ -39,7 +39,10 @@ test_history: test_history.c ../src/history.c ../src/history.h
 test_tcp_census: test_tcp_census.c ../src/tcp_census.c ../src/tcp_census.h
 	$(CC) $(CFLAGS) -I../src -o $@ test_tcp_census.c ../src/tcp_census.c
 
-test: test_config test_rate_monitor test_control test_ubus_status test_tc_stats test_instance_lock test_records test_history test_tcp_census
+test_tcp_tc: test_tcp_tc.c ../src/tcp_tc_policy.c ../src/tcp_tc.h
+	$(CC) $(CFLAGS) -I../src -o $@ test_tcp_tc.c ../src/tcp_tc_policy.c
+
+test: test_config test_rate_monitor test_control test_ubus_status test_tc_stats test_instance_lock test_records test_history test_tcp_census test_tcp_tc
 	mkdir -p $(TESTNET)/ifb0/statistics \
 	         $(TESTNET)/wan/statistics \
 	         $(TESTNET)/eth0/statistics
@@ -51,7 +54,8 @@ test: test_config test_rate_monitor test_control test_ubus_status test_tc_stats 
 	./test_instance_lock
 	./test_records
 	./test_history
-	./test_tcp_census
+	./test_tcp_census test_tcp_tc
+	./test_tcp_tc
 	if command -v node >/dev/null 2>&1; then \
 		node test_status_charts.js; \
 	else \
@@ -59,4 +63,4 @@ test: test_config test_rate_monitor test_control test_ubus_status test_tc_stats 
 	fi
 
 clean:
-	rm -f test_config test_rate_monitor test_control test_ubus_status test_tc_stats test_instance_lock test_records test_history test_tcp_census
+	rm -f test_config test_rate_monitor test_control test_ubus_status test_tc_stats test_instance_lock test_records test_history test_tcp_census test_tcp_tc

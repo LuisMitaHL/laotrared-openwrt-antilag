@@ -93,6 +93,15 @@
 #ifndef TC_H_INGRESS
 #define TC_H_INGRESS  0xFFFFFFF1U
 #endif
+#ifndef TC_H_CLSACT
+#define TC_H_CLSACT   0xFFFFFFF1U
+#endif
+#ifndef TC_H_MIN_INGRESS
+#define TC_H_MIN_INGRESS 0xFFF2U
+#endif
+#ifndef TC_H_MIN_EGRESS
+#define TC_H_MIN_EGRESS 0xFFF3U
+#endif
 
 /* TC_ACT_* may not be present in pkt_cls.h on very old headers */
 #ifndef TC_ACT_STOLEN
@@ -608,7 +617,9 @@ static int tc__cake_qdisc_op(tc_nl_ctx_t *ctx,
     struct tcmsg *tc = (struct tcmsg *)(buf + pos);
     tc->tcm_family  = AF_UNSPEC;
     tc->tcm_ifindex = (int)ifindex;
-    tc->tcm_handle  = 0;
+    /* Explicit 1: handle so TC BPF can mark packets for this qdisc via
+     * skb->priority major == 1. */
+    tc->tcm_handle  = (parent == TC_H_ROOT) ? 0x00010000U : 0;
     tc->tcm_parent  = parent;
     pos += (int)NLMSG_ALIGN(sizeof(*tc));
 
@@ -686,9 +697,13 @@ static int tc__qdisc_del(tc_nl_ctx_t *ctx,
  * ════════════════════════════════════════════════════════════════════════ */
 
 /*
- * tc__ingress_add  –  attach the clsact/ingress qdisc to <ifindex>.
+ * tc__ingress_add  –  attach the clsact qdisc to <ifindex>.
  *
- * Equivalent to:  tc qdisc add dev <if> ingress
+ * We use clsact (not legacy ingress) so the TC-BPF programs can live at
+ * ingress and egress while the matchall mirred filter still redirects
+ * download traffic to the IFB.
+ *
+ * Equivalent to:  tc qdisc add dev <if> clsact
  */
 static int tc__ingress_add(tc_nl_ctx_t *ctx, unsigned int ifindex)
 {
@@ -704,11 +719,11 @@ static int tc__ingress_add(tc_nl_ctx_t *ctx, unsigned int ifindex)
     struct tcmsg *tc = (struct tcmsg *)(buf + pos);
     tc->tcm_family  = AF_UNSPEC;
     tc->tcm_ifindex = (int)ifindex;
-    tc->tcm_handle  = 0xFFFF0000U;   /* standard ingress handle */
-    tc->tcm_parent  = TC_H_INGRESS;
+    tc->tcm_handle  = 0xFFFF0000U;   /* standard clsact/ingress handle */
+    tc->tcm_parent  = TC_H_CLSACT;
     pos += (int)NLMSG_ALIGN(sizeof(*tc));
 
-    nl_put_str(buf, &pos, TCA_KIND, "ingress");
+    nl_put_str(buf, &pos, TCA_KIND, "clsact");
 
     int ret = nl_transact(ctx, buf, pos);
     if (ret == -EEXIST)
@@ -762,12 +777,14 @@ static int tc__mirred_filter_add(tc_nl_ctx_t *ctx,
     tc->tcm_family  = AF_UNSPEC;
     tc->tcm_ifindex = (int)src_ifindex;
     tc->tcm_handle  = 0;
-    tc->tcm_parent  = 0xFFFF0000U;   /* ingress qdisc handle ffff: */
+    /* clsact ingress classifier parent: ffff:fff2 */
+    tc->tcm_parent  = TC_H_MAKE(TC_H_CLSACT, TC_H_MIN_INGRESS);
     /*
      * tcm_info encodes (prio << 16) | protocol (network byte order).
-     * protocol = ETH_P_ALL = 0x0003, must be big-endian in this field.
+     * Use priority 10 so it never collides with the libbpf TC-BPF filters
+     * attached at priority 1. protocol = ETH_P_ALL in network byte order.
      */
-    tc->tcm_info = TC_H_MAKE(1U << 16, (uint32_t)htons(ETH_P_ALL));
+    tc->tcm_info = TC_H_MAKE(10U << 16, (uint32_t)htons(ETH_P_ALL));
     pos += (int)NLMSG_ALIGN(sizeof(*tc));
 
     /* ── Classifier: matchall ────────────────────────────────────── */
@@ -978,8 +995,8 @@ static void tc__verify_cb(const struct nlmsghdr *n, void *arg)
         if (idx == q->ul_idx) q->ul_cake = 1;
         if (idx == q->dl_idx) q->dl_cake = 1;
     }
-    if (t->tcm_parent == TC_H_INGRESS && idx == q->ul_idx &&
-        !strcmp(kind, "ingress"))
+    if (t->tcm_parent == TC_H_CLSACT && idx == q->ul_idx &&
+        (!strcmp(kind, "ingress") || !strcmp(kind, "clsact")))
         q->ingress = 1;
 }
 
@@ -1035,7 +1052,7 @@ int tc_verify(tc_nl_ctx_t *ctx, const char *wan_if, const char *dl_if,
     }
     if (check_dl && !q.ingress) {
         char msg[96];
-        snprintf(msg, sizeof(msg), "ingress redirect on %s was removed", wan_if);
+        snprintf(msg, sizeof(msg), "ingress/clsact redirect on %s was removed", wan_if);
         tc__set_err(ctx, ENOENT, msg);
         return 0;
     }

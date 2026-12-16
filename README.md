@@ -124,6 +124,44 @@ ssh root@192.168.1.1 'logread -f -e antilag' | tee antilag.log
 Enable `log_census` temporarily for the capture, then disable it. File
 logging and rotation are not included.
 
+## Phase 5: TC eBPF TCP observation
+
+Three opt-in options add TC-only TCP visibility without replacing the ICMP/echo
+control loop (all default to `0`):
+
+```sh
+option tcp_tc_shadow          '1'  # passive BPF counters/RTT samples, no policy changes
+option tcp_delay_attribution  '1'  # attribute bufferbloat using CAKE per-direction delay
+option ul_congest_ack_share   '1'  # mark uplink pure ACKs for CAKE's latency-sensitive tin
+```
+
+The daemon loads `antilag_tc.o` with libbpf, attaches it to the WAN interface's
+`clsact` ingress and egress hooks at priority 1 (before the download redirect at
+priority 10), and keeps the existing CAKE/IFB setup. The BPF program parses
+Ethernet/VLAN/PPPoE, IPv4/IPv6 and TCP options, maintains a bounded per-flow
+LRU map and aggregate per-CPU counters, and never drops or redirects packets.
+Only aggregate counters and header-inferred RTT samples are exposed in
+`/var/run/antilag-<instance>.status.json` and ubus under the `tcp_tc` table.
+
+- **Shadow** only collects aggregate TCP packet/byte counts, pure-ACK counts and
+  TCP timestamp RTT samples. It never changes rates or packet priorities.
+- **Delay attribution** compares CAKE's per-direction average queue delay when
+  fresh TCP timestamp samples are available. If one direction is clearly high
+  (>= 2 ms and at least 1 ms above the other), only that direction's
+  bufferbloat down-adjustment is allowed. If coverage is low, delays are
+  ambiguous, or the BPF object is unavailable, attribution fails closed and the
+  original dual-direction echo-OWD behavior is used.
+- **Uplink ACK share** marks pure uplink TCP ACKs (ACK without SYN/FIN/RST and no
+  payload) with a CAKE priority value derived from the configured diffserv mode,
+  so CAKE places them in its latency-sensitive tin instead of the bulk/default
+  tin. The daemon sets the CAKE root qdisc handle to `1:` for this purpose.
+
+Requirements: `kmod-sched-bpf` (`CONFIG_NET_CLS_BPF`), `libbpf1`/`libelf1`,
+and the packaged `/usr/lib/bpf/antilag_tc.o`. The BPF loader is fail-open: if
+the kernel lacks TC-BPF, the interface is missing, or loading/attaching fails,
+antilag logs the reason, continues shaping with echo OWD, and reports it in
+`tcp_tc.ok=0` and `tcp_tc.reason`. LuCI shows a warning for this condition.
+
 ## Configuration
 
 The recommended way to configure antilag is through the LuCI web interface at **Services → Antilag**. Clicking Save & Apply will automatically reload the daemon.

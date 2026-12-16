@@ -843,6 +843,29 @@ return view.extend({
               'analysis captures.'));
         o.default = '0';
 
+        o = moptDyn('advanced', form.Flag, 'tcp_tc_shadow',
+            _('TCP/TC Shadow Observer'),
+            _('Attach a passive TC BPF observer to the WAN interface to ' +
+              'count TCP packets, pure ACKs and header-inferred TCP RTT ' +
+              'samples. Does not change shaping. Falls back cleanly if ' +
+              'TC BPF is unavailable. Off by default.'));
+        o.default = '0';
+
+        o = moptDyn('advanced', form.Flag, 'tcp_delay_attribution',
+            _('TCP/TC Delay Attribution'),
+            _('Use fresh TCP timestamp samples and CAKE per-direction ' +
+              'delay to decide which direction is bloated; only the blamed ' +
+              'direction down-adjusts. Falls back to echo OWD when TCP ' +
+              'coverage is insufficient. Off by default.'));
+        o.default = '0';
+
+        o = moptDyn('advanced', form.Flag, 'ul_congest_ack_share',
+            _('Prioritize Uplink TCP ACKs'),
+            _('Mark pure uplink TCP ACKs into CAKE\'s latency-sensitive ' +
+              'tin so acknowledgements are not starved during upload ' +
+              'bufferbloat. Requires the TC BPF object; off by default.'));
+        o.default = '0';
+
         o = moptDyn('advanced', form.Value, 'stall_detection_thr',
             _('Stall Detection Threshold (missed pings)'),
             _('Number of missed ping rounds (per-reflector intervals) without any ' +

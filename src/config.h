@@ -160,6 +160,23 @@ typedef struct {
      */
     int      log_census;
 
+    /*
+     * Phase 5 TCP/TC visibility and policy (dynamic instances only).
+     * All default off and fail open: the daemon must keep shaping with
+     * echo OWD when the TC BPF programs cannot be loaded or a direction
+     * has insufficient TCP timestamp samples.
+     *
+     * tcp_tc_shadow – attach passive TC observer only; no rate changes.
+     * tcp_delay_attribution – use CAKE per-direction delay gated by
+     *   fresh header-inferred TCP RTT samples; a bloat signal is acted
+     *   on only for the blamed direction, else echo fallback is used.
+     * ul_congest_ack_share – mark pure uplink TCP ACKs with a CAKE
+     *   priority so ACKs stay in the latency-sensitive tin.
+     */
+    int      tcp_tc_shadow;
+    int      tcp_delay_attribution;
+    int      ul_congest_ack_share;
+
     /* ── Standalone CAKE qdisc setup options ──────────────────────────
      *
      * These control how the daemon creates the CAKE qdiscs at startup.
