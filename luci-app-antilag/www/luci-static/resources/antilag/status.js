@@ -308,6 +308,14 @@ function buildWarnings(st, sid) {
         });
         if (stale.length)
             add('warn', _('One or more reflectors have not replied for over 30 s.'));
+
+        var unhealthy = st.reflectors.filter(function(r) {
+            var replies = Number(r.replies) || 0;
+            var missed = Number(r.missed) || 0;
+            return (replies + missed) >= 10 && missed > replies;
+        });
+        if (unhealthy.length)
+            add('warn', _('One or more reflectors are missing most health checks.'));
     }
 
     if (st.bb_dl)
@@ -480,6 +488,7 @@ function buildReflectorTable(st) {
             E('th', { 'class': 'th' }, _('Reflector')),
             E('th', { 'class': 'th' }, _('Baseline DL / UL')),
             E('th', { 'class': 'th' }, _('OWD delta DL / UL')),
+            E('th', { 'class': 'th' }, _('Replies / missed')),
             E('th', { 'class': 'th' }, _('Offences')),
             E('th', { 'class': 'th' }, _('Last reply'))
         ])
@@ -487,6 +496,11 @@ function buildReflectorTable(st) {
 
     for (var i = 0; i < st.reflectors.length; i++) {
         var r = st.reflectors[i];
+        var replies = Number(r.replies) || 0;
+        var missed = Number(r.missed) || 0;
+        var total = replies + missed;
+        var replyText = replies + ' / ' + missed +
+            (total > 0 ? ' (' + Math.round(replies * 100 / total) + '%)' : '');
         var last = r.responded
             ? ((r.last_response_ms >= 1000)
                 ? (r.last_response_ms / 1000).toFixed(1) + ' s'
@@ -498,6 +512,11 @@ function buildReflectorTable(st) {
                 fmtUs(r.dl_baseline_us) + ' / ' + fmtUs(r.ul_baseline_us)),
             E('td', { 'class': 'td' },
                 fmtUsSigned(r.dl_delta_ewma_us) + ' / ' + fmtUsSigned(r.ul_delta_ewma_us)),
+            E('td', {
+                'class': 'td',
+                'style': total >= 10 && missed > replies
+                    ? 'color:var(--warn-color-medium,#c07700)' : ''
+            }, replyText),
             E('td', {
                 'class': 'td',
                 'style': r.offences ? 'color:var(--warn-color-medium,#c07700)' : ''
