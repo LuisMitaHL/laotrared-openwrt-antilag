@@ -49,6 +49,7 @@
 #include <libubox/uloop.h>
 
 #include "config.h"
+#include "control.h"
 #include "rate_monitor.h"
 #include "tc_netlink.h"
 
@@ -121,6 +122,7 @@ typedef struct {
 typedef struct {
     char    addr[64];
     uint32_t addr_be;
+    int     baseline_valid;
     int64_t dl_owd_baseline_us;
     int64_t ul_owd_baseline_us;
     int64_t dl_owd_delta_ewma_us;
@@ -193,6 +195,15 @@ typedef struct {
 
     /* Ping response interval (µs): ping_interval / no_pingers */
     int64_t ping_response_interval_us;
+
+    /* Packet-size derived compensation and deadline-driven timers */
+    uint32_t max_wire_bits[2];
+    int64_t  comp_delay_thr_us[2];
+    int64_t  comp_up_thr_us[2];
+    int64_t  comp_down_thr_us[2];
+    int64_t  monitor_interval_us;
+    int64_t  t_next_ping_us;
+    int64_t  t_next_rate_us;
 
     /* Track whether setup succeeded (for teardown) */
     int dl_setup_done;
@@ -850,6 +861,54 @@ static void set_shaper_rate(autorate_t *ar, int dir)
     ar->last_shaper_rate_kbps[dir] = rate;
 }
 
+static uint32_t read_mtu(const char *ifname)
+{
+    char path[64], buf[16];
+    snprintf(path, sizeof(path), "/sys/class/net/%s/mtu", ifname);
+    FILE *f = fopen(path, "re");
+    uint32_t mtu = 1500;
+    if (f) {
+        if (fgets(buf, sizeof(buf), f))
+            mtu = (uint32_t)strtoul(buf, NULL, 10);
+        fclose(f);
+    }
+    return mtu ? mtu : 1500;
+}
+
+static void compute_max_wire_bits(autorate_t *ar)
+{
+    const cake_config_t *c = &ar->cfg;
+    for (int d = 0; d < 2; d++) {
+        const char *ifname = (d == DIR_DL) ? c->dl_if : c->ul_if;
+        ar->max_wire_bits[d] = control_max_wire_bits(
+            read_mtu(ifname), c->cake_overhead, c->cake_atm);
+    }
+}
+
+/* Add the serialisation delay of one full wire packet to the thresholds. */
+static void update_compensation(autorate_t *ar)
+{
+    const cake_config_t *c = &ar->cfg;
+    int64_t comp[2];
+
+    for (int d = 0; d < 2; d++) {
+        comp[d] = control_serialization_us(ar->shaper_rate_kbps[d],
+                                           ar->max_wire_bits[d]);
+        if (d == DIR_DL) {
+            ar->comp_delay_thr_us[d] = c->dl_owd_delta_delay_thr_us + comp[d];
+            ar->comp_up_thr_us[d] = c->dl_avg_owd_delta_max_adjust_up_thr_us + comp[d];
+            ar->comp_down_thr_us[d] = c->dl_avg_owd_delta_max_adjust_down_thr_us + comp[d];
+        } else {
+            ar->comp_delay_thr_us[d] = c->ul_owd_delta_delay_thr_us + comp[d];
+            ar->comp_up_thr_us[d] = c->ul_avg_owd_delta_max_adjust_up_thr_us + comp[d];
+            ar->comp_down_thr_us[d] = c->ul_avg_owd_delta_max_adjust_down_thr_us + comp[d];
+        }
+    }
+
+    ar->monitor_interval_us = control_monitor_interval(
+        c->monitor_achieved_rates_interval_us, comp[DIR_DL], comp[DIR_UL]);
+}
+
 /* ────────────────────────────────────────────────────────────── */
 /*  Rate adjustment                                               */
 /* ────────────────────────────────────────────────────────────── */
@@ -858,12 +917,9 @@ static void adjust_shaper_rate(autorate_t *ar, int dir, int64_t t_now_us)
     cake_config_t *c    = &ar->cfg;
     uint32_t base       = (dir == DIR_DL) ? c->base_dl_shaper_rate_kbps
                                            : c->base_ul_shaper_rate_kbps;
-    int64_t delay_thr   = (dir == DIR_DL) ? c->dl_owd_delta_delay_thr_us
-                                           : c->ul_owd_delta_delay_thr_us;
-    int64_t max_up_thr  = (dir == DIR_DL) ? c->dl_avg_owd_delta_max_adjust_up_thr_us
-                                           : c->ul_avg_owd_delta_max_adjust_up_thr_us;
-    int64_t max_down_thr = (dir == DIR_DL) ? c->dl_avg_owd_delta_max_adjust_down_thr_us
-                                            : c->ul_avg_owd_delta_max_adjust_down_thr_us;
+    int64_t delay_thr    = ar->comp_delay_thr_us[dir];
+    int64_t max_up_thr   = ar->comp_up_thr_us[dir];
+    int64_t max_down_thr = ar->comp_down_thr_us[dir];
 
     switch (ar->load_condition[dir]) {
 
@@ -873,22 +929,23 @@ static void adjust_shaper_rate(autorate_t *ar, int dir, int64_t t_now_us)
             break;
 
         int64_t avg = ar->avg_owd_delta_us[dir];
-        int64_t factor;
+        int64_t f;
         if (max_down_thr <= delay_thr) {
-            factor = c->shaper_rate_max_adjust_down_bufferbloat;
+            f = CONTROL_FP;
         } else if (avg > delay_thr) {
-            factor = c->shaper_rate_min_adjust_down_bufferbloat
-                + (c->shaper_rate_max_adjust_down_bufferbloat
-                   - c->shaper_rate_min_adjust_down_bufferbloat)
-                * (avg - delay_thr)
+            f = CONTROL_FP * (avg - delay_thr)
                 / (max_down_thr - delay_thr);
+            if (f < 0) f = 0;
+            if (f > CONTROL_FP) f = CONTROL_FP;
         } else {
-            factor = c->shaper_rate_min_adjust_down_bufferbloat;
+            f = 0;
         }
+        int64_t factor = c->shaper_rate_min_adjust_down_bufferbloat
+            - f * (c->shaper_rate_min_adjust_down_bufferbloat
+                   - c->shaper_rate_max_adjust_down_bufferbloat) / CONTROL_FP;
 
         ar->shaper_rate_kbps[dir] =
-            (uint32_t)((uint64_t)ar->shaper_rate_kbps[dir]
-                       * (uint64_t)factor / 1000000ULL);
+            control_scale_rate(ar->shaper_rate_kbps[dir], factor);
         ar->t_last_bufferbloat_us[dir] = t_now_us;
         ar->t_last_decay_us[dir]       = t_now_us;
         break;
@@ -902,28 +959,27 @@ static void adjust_shaper_rate(autorate_t *ar, int dir, int64_t t_now_us)
             break;
 
         int64_t avg = ar->avg_owd_delta_us[dir];
-        int64_t factor;
+        int64_t f;
         /*
-         *   avg <= max_up_thr (10ms) → full rate increase (1.04×)
-         *   max_up_thr < avg < delay_thr (30ms) → interpolate down
-         *   avg >= delay_thr → no increase (1.00×)
+         *   avg <= max_up_thr → full rate increase
+         *   max_up_thr < avg < delay_thr → interpolate down
+         *   avg >= delay_thr → no increase
          */
-        if (avg <= max_up_thr) {
-            factor = c->shaper_rate_max_adjust_up_load_high;
-        } else if (avg < delay_thr && max_up_thr < delay_thr) {
-            /* interpolate from max down to min as avg approaches delay_thr */
-            factor = c->shaper_rate_max_adjust_up_load_high
-                - (c->shaper_rate_max_adjust_up_load_high
-                   - c->shaper_rate_min_adjust_up_load_high)
-                * (avg - max_up_thr)
-                / (delay_thr - max_up_thr);
+        if (max_up_thr <= delay_thr) {
+            f = CONTROL_FP;
+        } else if (avg > max_up_thr) {
+            f = CONTROL_FP * (delay_thr - avg) / (delay_thr - max_up_thr);
+            if (f < 0) f = 0;
+            if (f > CONTROL_FP) f = CONTROL_FP;
         } else {
-            factor = c->shaper_rate_min_adjust_up_load_high;
+            f = 0;
         }
+        int64_t factor = c->shaper_rate_min_adjust_up_load_high
+            + f * (c->shaper_rate_max_adjust_up_load_high
+                   - c->shaper_rate_min_adjust_up_load_high) / CONTROL_FP;
 
         ar->shaper_rate_kbps[dir] =
-            (uint32_t)((uint64_t)ar->shaper_rate_kbps[dir]
-                       * (uint64_t)factor / 1000000ULL);
+            control_scale_rate(ar->shaper_rate_kbps[dir], factor);
         ar->achieved_rate_updated[dir] = 0;
         ar->t_last_decay_us[dir]       = t_now_us;
         break;
@@ -937,11 +993,11 @@ static void adjust_shaper_rate(autorate_t *ar, int dir, int64_t t_now_us)
         uint32_t rate = ar->shaper_rate_kbps[dir];
         if (rate > base) {
             int64_t f = c->shaper_rate_adjust_down_load_low;
-            rate = (uint32_t)((uint64_t)rate * (uint64_t)f / 1000000ULL);
+            rate = control_scale_rate(rate, f);
             ar->shaper_rate_kbps[dir] = (rate < base) ? base : rate;
         } else if (rate < base) {
             int64_t f = c->shaper_rate_adjust_up_load_low;
-            rate = (uint32_t)((uint64_t)rate * (uint64_t)f / 1000000ULL);
+            rate = control_scale_rate(rate, f);
             ar->shaper_rate_kbps[dir] = (rate > base) ? base : rate;
         }
         ar->t_last_decay_us[dir] = t_now_us;
@@ -951,6 +1007,7 @@ static void adjust_shaper_rate(autorate_t *ar, int dir, int64_t t_now_us)
 
     clamp_shaper_rate(ar, dir);
     set_shaper_rate(ar, dir);
+    update_compensation(ar);
 }
 
 /* ────────────────────────────────────────────────────────────── */
@@ -965,18 +1022,23 @@ static void process_owd(autorate_t *ar,
     cake_config_t *c = &ar->cfg;
     reflector_t   *r = &ar->reflectors[reflector_idx];
 
-    if (r->dl_owd_baseline_us == 0) {
+    if (!r->baseline_valid) {
+        r->baseline_valid     = 1;
         r->dl_owd_baseline_us = dl_owd_us;
         r->ul_owd_baseline_us = ul_owd_us;
         r->last_response_us   = t_now_us;
+        ar->global_last_response_us = t_now_us;
+        ar->stall_fresh = 1;
         return;
     }
 
-    if (dl_owd_us - r->dl_owd_baseline_us < -3000000LL ||
-        ul_owd_us - r->ul_owd_baseline_us < -3000000LL) {
+    if (control_clock_step(c->ping_type, dl_owd_us, ul_owd_us,
+                           r->dl_owd_baseline_us, r->ul_owd_baseline_us)) {
         r->dl_owd_baseline_us = dl_owd_us;
         r->ul_owd_baseline_us = ul_owd_us;
         r->last_response_us   = t_now_us;
+        ar->global_last_response_us = t_now_us;
+        ar->stall_fresh = 1;
         return;
     }
 
@@ -997,8 +1059,14 @@ static void process_owd(autorate_t *ar,
     int64_t dl_delta = dl_owd_us - r->dl_owd_baseline_us;
     int64_t ul_delta = ul_owd_us - r->ul_owd_baseline_us;
 
-    if (ar->load_condition[DIR_DL] == LOAD_HIGH ||
-        ar->load_condition[DIR_UL] == LOAD_HIGH) {
+    uint32_t dl_pct = ar->shaper_rate_kbps[DIR_DL]
+        ? ar->achieved_rate_kbps[DIR_DL] * 100u / ar->shaper_rate_kbps[DIR_DL]
+        : 0;
+    uint32_t ul_pct = ar->shaper_rate_kbps[DIR_UL]
+        ? ar->achieved_rate_kbps[DIR_UL] * 100u / ar->shaper_rate_kbps[DIR_UL]
+        : 0;
+    uint32_t high_load_pct = (uint32_t)(c->high_load_thr / 10000);
+    if (dl_pct < high_load_pct && ul_pct < high_load_pct) {
         int64_t ae = c->alpha_delta_ewma;
         r->dl_owd_delta_ewma_us =
               ae * dl_delta             / 1000000LL
@@ -1012,11 +1080,11 @@ static void process_owd(autorate_t *ar,
     int idx = ar->delays_idx;
 
     ar->sum_dl_delays -= ar->dl_delays[idx];
-    ar->dl_delays[idx] = (dl_delta > c->dl_owd_delta_delay_thr_us) ? 1 : 0;
+    ar->dl_delays[idx] = (dl_delta > ar->comp_delay_thr_us[DIR_DL]) ? 1 : 0;
     ar->sum_dl_delays += ar->dl_delays[idx];
 
     ar->sum_ul_delays -= ar->ul_delays[idx];
-    ar->ul_delays[idx] = (ul_delta > c->ul_owd_delta_delay_thr_us) ? 1 : 0;
+    ar->ul_delays[idx] = (ul_delta > ar->comp_delay_thr_us[DIR_UL]) ? 1 : 0;
     ar->sum_ul_delays += ar->ul_delays[idx];
 
     ar->sum_dl_owd_deltas_us -= ar->dl_owd_deltas_us[idx];
@@ -1029,15 +1097,11 @@ static void process_owd(autorate_t *ar,
 
     ar->delays_idx = (idx + 1) % bdw;
 
-    /* Use the actual number of samples collected (capped at bdw)
-     * to avoid dividing the sum by the full window during warmup, which
-     * artificially deflates the average and suppresses rate increases. */
     if (ar->delays_fill < bdw)
         ar->delays_fill++;
-    int divisor = ar->delays_fill;
 
-    ar->avg_owd_delta_us[DIR_DL] = ar->sum_dl_owd_deltas_us / divisor;
-    ar->avg_owd_delta_us[DIR_UL] = ar->sum_ul_owd_deltas_us / divisor;
+    ar->avg_owd_delta_us[DIR_DL] = ar->sum_dl_owd_deltas_us / bdw;
+    ar->avg_owd_delta_us[DIR_UL] = ar->sum_ul_owd_deltas_us / bdw;
 
     ar->bufferbloat_detected[DIR_DL] =
         (ar->sum_dl_delays >= c->bufferbloat_detection_thr);
@@ -1388,10 +1452,17 @@ static void ping_timer_cb(struct uloop_timeout *t)
 
 out:
     {
-        int interval_ms = (int)((c->reflector_ping_interval_us / 1000)
-                                / ar->no_active_reflectors);
-        if (interval_ms < 10) interval_ms = 10;
-        uloop_timeout_set(&ar->ping_timer, interval_ms);
+        int64_t now = now_us();
+        int64_t step = ar->cfg.reflector_ping_interval_us /
+                       ar->no_active_reflectors;
+        if (step < 1) step = 1;
+        ar->t_next_ping_us += step;
+        if (ar->t_next_ping_us < now ||
+            ar->t_next_ping_us > now + 2 * step)
+            ar->t_next_ping_us = now + step;
+        int ms = (int)((ar->t_next_ping_us - now + 999) / 1000);
+        if (ms < 1) ms = 1;
+        uloop_timeout_set(&ar->ping_timer, ms);
     }
 }
 
@@ -1496,6 +1567,7 @@ static int start_pinger(autorate_t *ar)
     refresh_reflector_addrs(ar);
 
     ar->ping_timer.cb = ping_timer_cb;
+    ar->t_next_ping_us = now_us();
     uloop_timeout_set(&ar->ping_timer, 1);
     return 0;
 }
@@ -1643,8 +1715,6 @@ static void rate_timer_cb(struct uloop_timeout *t)
     autorate_t    *ar = container_of(t, autorate_t, rate_timer);
     cake_config_t *c  = &ar->cfg;
 
-    int64_t elapsed = 0;
-
     /*
      * While the uplink has no carrier there is no traffic to sample and no
      * reply worth counting: freeze the rate samples and skip stall
@@ -1657,21 +1727,15 @@ static void rate_timer_cb(struct uloop_timeout *t)
         ar->achieved_rate_updated[DIR_DL] = 1;
         ar->achieved_rate_updated[DIR_UL] = 1;
         write_status_file(ar);
-        uloop_timeout_set(t, (int)(c->monitor_achieved_rates_interval_us / 1000));
-        return;
+        goto rearm;
     }
 
-    elapsed = rate_monitor_update(&ar->rm,
-                                  &ar->achieved_rate_kbps[DIR_DL],
-                                  &ar->achieved_rate_kbps[DIR_UL]);
+    (void)rate_monitor_update(&ar->rm,
+                              &ar->achieved_rate_kbps[DIR_DL],
+                              &ar->achieved_rate_kbps[DIR_UL]);
 
     ar->achieved_rate_updated[DIR_DL] = 1;
     ar->achieved_rate_updated[DIR_UL] = 1;
-
-    /* Drift compensation */
-    int64_t target = c->monitor_achieved_rates_interval_us;
-    int64_t next   = target - (elapsed - target);
-    if (next < target) next = target;
 
     /* Stall detection
      *
@@ -1728,8 +1792,21 @@ static void rate_timer_cb(struct uloop_timeout *t)
     /* Update LuCI status file every rate-monitor tick */
     write_status_file(ar);
 
-    int ms = (int)((next / 1000) & 0x7FFFFFFF);
-    uloop_timeout_set(t, ms);
+rearm:
+    {
+        int64_t now = now_us();
+        int64_t interval = ar->monitor_interval_us > 0
+            ? ar->monitor_interval_us
+            : c->monitor_achieved_rates_interval_us;
+        if (interval < 1) interval = 1;
+        ar->t_next_rate_us += interval;
+        if (ar->t_next_rate_us < now ||
+            ar->t_next_rate_us > now + 2 * interval)
+            ar->t_next_rate_us = now + interval;
+        int ms = (int)((ar->t_next_rate_us - now + 999) / 1000);
+        if (ms < 1) ms = 1;
+        uloop_timeout_set(t, ms);
+    }
 }
 
 /* ────────────────────────────────────────────────────────────── */
@@ -1875,6 +1952,7 @@ static void if_up_timer_cb(struct uloop_timeout *t)
 
             for (int i = 0; i < ar->no_active_reflectors; i++) {
                 reflector_t *r = &ar->reflectors[i];
+                r->baseline_valid       = 0;
                 r->dl_owd_baseline_us   = 0;
                 r->ul_owd_baseline_us   = 0;
                 r->dl_owd_delta_ewma_us = 0;
@@ -1884,6 +1962,9 @@ static void if_up_timer_cb(struct uloop_timeout *t)
                 r->sum_offences = 0;
                 r->offences_idx = 0;
             }
+
+            compute_max_wire_bits(ar);
+            update_compensation(ar);
 
             if (start_pinger(ar) < 0)
                 syslog(LOG_ERR, "if_up: failed to restart pinger: %m");
@@ -2000,6 +2081,10 @@ static int daemon_run(const char *section)
     /* ── Initialise rate monitor ─────────────────────────────── */
     rate_monitor_init(&ar.rm, ar.cfg.dl_if, ar.cfg.ul_if);
 
+    /* Packet-size compensation and monitor interval */
+    compute_max_wire_bits(&ar);
+    update_compensation(&ar);
+
     /* ── uloop event loop ────────────────────────────────────── */
     uloop_init();
     signal(SIGINT,  handle_signal);
@@ -2011,8 +2096,9 @@ static int daemon_run(const char *section)
     }
 
     ar.rate_timer.cb = rate_timer_cb;
+    ar.t_next_rate_us = now_us() + ar.monitor_interval_us;
     uloop_timeout_set(&ar.rate_timer,
-        (int)(ar.cfg.monitor_achieved_rates_interval_us / 1000));
+        (int)((ar.monitor_interval_us + 999) / 1000));
 
     ar.health_timer.cb = health_timer_cb;
     uloop_timeout_set(&ar.health_timer,

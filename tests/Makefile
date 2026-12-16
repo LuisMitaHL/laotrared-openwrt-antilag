@@ -16,12 +16,16 @@ test_rate_monitor: test_rate_monitor.c ../src/rate_monitor.c \
 	$(CC) $(CFLAGS) -I../src -DRATE_MONITOR_SYSFS=\"$(TESTNET)\" \
 		-o $@ test_rate_monitor.c ../src/rate_monitor.c
 
-test: test_config test_rate_monitor
+test_control: test_control.c ../src/control.c ../src/control.h
+	$(CC) $(CFLAGS) -I../src -o $@ test_control.c ../src/control.c
+
+test: test_config test_rate_monitor test_control
 	mkdir -p $(TESTNET)/ifb0/statistics \
 	         $(TESTNET)/wan/statistics \
 	         $(TESTNET)/eth0/statistics
 	./test_config
 	./test_rate_monitor
+	./test_control
 
 clean:
-	rm -f test_config test_rate_monitor
+	rm -f test_config test_rate_monitor test_control
