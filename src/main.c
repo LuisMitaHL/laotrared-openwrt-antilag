@@ -1553,6 +1553,19 @@ static uint32_t ms_since_midnight_realtime(void)
     return (uint32_t)(ms % MS_PER_DAY);
 }
 
+static int64_t realtime_now_us(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return (int64_t)ts.tv_sec * 1000000LL + ts.tv_nsec / 1000LL;
+}
+
+static uint32_t ms_since_midnight_wall_us(int64_t wall_us)
+{
+    uint64_t ms = (uint64_t)(wall_us / 1000LL);
+    return (uint32_t)(ms % MS_PER_DAY);
+}
+
 /*
  * ts_diff_ms – signed difference between two ms-since-midnight values.
  *
