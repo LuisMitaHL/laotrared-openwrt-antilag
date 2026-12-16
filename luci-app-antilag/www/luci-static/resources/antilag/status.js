@@ -289,6 +289,27 @@ function buildWarnings(st, sid) {
     if (st.state === 'stall')
         add('error', _('Link stall detected by the daemon.'));
 
+    if (typeof st.active_reflectors === 'number' && st.active_reflectors <= 0)
+        add('error', _('No active reflectors are configured or running.'));
+
+    if (st.global_timeout)
+        add('error', _('No ICMP responses from reflectors within the timeout.'));
+
+    if (st.global_response_seen && st.global_last_response_ms > 30000)
+        add('warn', _('No reflector response for') + ' ' +
+            (st.global_last_response_ms / 1000).toFixed(1) + ' s.');
+
+    if (typeof st.spare_reflectors === 'number' && st.spare_reflectors === 0)
+        add('warn', _('No spare reflectors configured; unhealthy reflectors cannot be replaced.'));
+
+    if (st.reflectors && st.reflectors.length) {
+        var stale = st.reflectors.filter(function(r) {
+            return r.responded && r.last_response_ms > 30000;
+        });
+        if (stale.length)
+            add('warn', _('One or more reflectors have not replied for over 30 s.'));
+    }
+
     if (st.bb_dl)
         add('error', _('Bufferbloat detected on download.'));
     if (st.bb_ul)
@@ -439,6 +460,68 @@ function buildTinTable(title, qd) {
 
     return E('div', { 'class': 'cbi-section', 'style': 'margin-top:0.5em' },
         header.concat([ E('table', { 'class': 'table' }, rows) ]));
+}
+
+function fmtUsSigned(us) {
+    var v = Number(us) || 0;
+    var sign = v > 0 ? '+' : '';
+    if (Math.abs(v) >= 1000)
+        return sign + (v / 1000).toFixed(1) + ' ms';
+    return sign + v + ' µs';
+}
+
+/*
+ * buildReflectorTable – reflector health diagnostics shared by the
+ * ubus and JSON status formats.
+ */
+function buildReflectorTable(st) {
+    var rows = [
+        E('tr', { 'class': 'tr table-titles' }, [
+            E('th', { 'class': 'th' }, _('Reflector')),
+            E('th', { 'class': 'th' }, _('Baseline DL / UL')),
+            E('th', { 'class': 'th' }, _('OWD delta DL / UL')),
+            E('th', { 'class': 'th' }, _('Offences')),
+            E('th', { 'class': 'th' }, _('Last reply'))
+        ])
+    ];
+
+    for (var i = 0; i < st.reflectors.length; i++) {
+        var r = st.reflectors[i];
+        var last = r.responded
+            ? ((r.last_response_ms >= 1000)
+                ? (r.last_response_ms / 1000).toFixed(1) + ' s'
+                : r.last_response_ms + ' ms')
+            : '—';
+        rows.push(E('tr', { 'class': 'tr' }, [
+            E('td', { 'class': 'td' }, r.address || '?'),
+            E('td', { 'class': 'td' },
+                fmtUs(r.dl_baseline_us) + ' / ' + fmtUs(r.ul_baseline_us)),
+            E('td', { 'class': 'td' },
+                fmtUsSigned(r.dl_delta_ewma_us) + ' / ' + fmtUsSigned(r.ul_delta_ewma_us)),
+            E('td', {
+                'class': 'td',
+                'style': r.offences ? 'color:var(--warn-color-medium,#c07700)' : ''
+            }, String(r.offences || 0)),
+            E('td', { 'class': 'td', 'style': 'color:var(--text-color-medium,#555)' }, last)
+        ]));
+    }
+
+    var summary = _('Active') + ': ' + (st.active_reflectors || 0) +
+        ' · ' + _('Spare') + ': ' + (st.spare_reflectors || 0) +
+        ' · ' + _('Replacements') + ': ' + (st.reflector_replacements || 0);
+    if (st.global_response_seen)
+        summary += ' · ' + _('Last global reply') + ': ' +
+            (st.global_last_response_ms >= 1000
+                ? (st.global_last_response_ms / 1000).toFixed(1) + ' s ago'
+                : st.global_last_response_ms + ' ms ago');
+    else
+        summary += ' · ' + _('No reflector response yet');
+
+    return E('div', { 'class': 'cbi-section', 'style': 'margin-top:0.5em' }, [
+        E('h3', {}, _('Reflector health')),
+        E('div', { 'style': 'color:var(--text-color-medium,#555);margin-bottom:0.4em' }, summary),
+        E('table', { 'class': 'table' }, rows)
+    ]);
 }
 
 function buildSimpleTable(text, color) {
