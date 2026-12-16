@@ -134,6 +134,8 @@ typedef struct {
     int64_t dl_owd_delta_ewma_us;
     int64_t ul_owd_delta_ewma_us;
     int64_t last_response_us;        /* 0 = no response yet */
+    uint32_t replies;                /* valid ping replies processed */
+    uint32_t missed;                 /* health checks missing deadline */
     int     offences[MAX_OFFENCE_WINDOW];
     int     offences_idx;
     int     sum_offences;
@@ -599,13 +601,15 @@ static void write_status_file(autorate_t *ar)
             ", \"valid\": %d, \"dl_baseline_us\": %lld, "
             "\"ul_baseline_us\": %lld, \"dl_delta_ewma_us\": %lld, "
             "\"ul_delta_ewma_us\": %lld, \"offences\": %d, "
+            "\"replies\": %u, \"missed\": %u, "
             "\"responded\": %d, \"last_response_ms\": %lld }%s\n",
             r->baseline_valid,
             (long long)r->dl_owd_baseline_us,
             (long long)r->ul_owd_baseline_us,
             (long long)r->dl_owd_delta_ewma_us,
             (long long)r->ul_owd_delta_ewma_us,
-            r->sum_offences, r->last_response_us > 0 ? 1 : 0, last_ms,
+            r->sum_offences, r->replies, r->missed,
+            r->last_response_us > 0 ? 1 : 0, last_ms,
             (i + 1 < ar->no_active_reflectors) ? "," : "");
     }
     fprintf(f, "  ]\n");
@@ -767,6 +771,8 @@ static int fill_ubus_status(struct blob_buf *b, void *priv)
         blobmsg_add_u64(b, "ul_delta_ewma_us",
                         (uint64_t)r->ul_owd_delta_ewma_us);
         blobmsg_add_u32(b, "offences", (uint32_t)r->sum_offences);
+        blobmsg_add_u32(b, "replies", r->replies);
+        blobmsg_add_u32(b, "missed", r->missed);
         blobmsg_add_u8(b, "responded", r->last_response_us > 0 ? 1 : 0);
         blobmsg_add_u32(b, "last_response_ms",
                         r->last_response_us > 0 && t_now > r->last_response_us
@@ -1435,6 +1441,9 @@ static void process_owd(autorate_t *ar,
 {
     cake_config_t *c = &ar->cfg;
     reflector_t   *r = &ar->reflectors[reflector_idx];
+
+    if (reflector_idx >= 0 && reflector_idx < ar->no_active_reflectors)
+        ar->reflectors[reflector_idx].replies++;
 
     if (!r->baseline_valid) {
         r->baseline_valid     = 1;
@@ -2252,6 +2261,8 @@ static void health_timer_cb(struct uloop_timeout *t)
 
         int offence = (now - r->last_response_us >
                        c->reflector_response_deadline_us) ? 1 : 0;
+        if (offence)
+            r->missed++;
 
         int widx = r->offences_idx;
         r->sum_offences  -= r->offences[widx];
