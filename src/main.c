@@ -2594,10 +2594,45 @@ static void link_event_cb(struct uloop_fd *u, unsigned int events)
 {
     (void)events;
     autorate_t *ar = container_of(u, autorate_t, link_ufd);
-    if (!tc_link_monitor_drain(ar->link_fd))
+    tc_link_event_t ev[32];
+    int n = tc_link_monitor_read(ar->link_fd, ev, 32);
+    if (n <= 0)
         return;
-    if (!ar->startup_done)
+
+    int relevant = 0;
+    unsigned int ul_idx = if_nametoindex(ar->cfg.ul_if);
+    unsigned int dl_idx = ar->cfg.dl_if[0] ? if_nametoindex(ar->cfg.dl_if) : 0;
+    unsigned int bind_idx = ar->cfg.ping_bind_if[0]
+        ? if_nametoindex(ar->cfg.ping_bind_if) : 0;
+
+    for (int i = 0; i < n; i++) {
+        tc_link_event_t *e = &ev[i];
+        if (e->gone < 0) {            /* ENOBUFS resync marker */
+            relevant = 1;
+            break;
+        }
+        if ((ul_idx && e->ifindex == ul_idx) ||
+            (dl_idx && e->ifindex == dl_idx) ||
+            (bind_idx && e->ifindex == bind_idx) ||
+            (e->ifname[0] &&
+             (strcmp(e->ifname, ar->cfg.ul_if) == 0 ||
+              strcmp(e->ifname, ar->cfg.dl_if) == 0 ||
+              (ar->cfg.ping_bind_if[0] &&
+               strcmp(e->ifname, ar->cfg.ping_bind_if) == 0)))) {
+            relevant = 1;
+            break;
+        }
+    }
+
+    if (!relevant || !ar->startup_done)
         return;
+
+    /*
+     * React immediately to carrier/interface transitions instead of
+     * waiting for if_up_check_interval.  A down/up cycle tears down the
+     * old socket via leave_running() and lets try_start() reopen and
+     * rebind the ICMP socket to the current interface.
+     */
     if_up_timer_cb(&ar->if_up_timer);
 }
 
