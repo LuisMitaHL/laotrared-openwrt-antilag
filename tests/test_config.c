@@ -234,6 +234,89 @@ static void test_static_mode_and_derive(void)
     CHECK(c.ping_type == 0);
 }
 
+static void test_cake_string_enums_and_presets(void)
+{
+    cake_config_t c;
+    uci_test_reset();
+    uci_test_set_string("cake_diffserv", "besteffort");
+    uci_test_set_string("cake_flow_mode", "dual-srchost");
+    uci_test_set_string("cake_dl_flow_mode", "dual-dsthost");
+    uci_test_set_string("cake_ul_flow_mode", "inherit");
+    uci_test_set_string("cake_atm", "ptm");
+    uci_test_set_string("cake_ack_filter", "ack-filter-aggressive");
+    uci_test_set_string("cake_mq", "1");
+    uci_test_set_string("cake_memlimit_kb", "32768");
+    CHECK(config_load("wan", &c) == 0);
+    CHECK(c.cake_diffserv == 3);
+    CHECK(c.cake_flow_mode == 5);
+    CHECK(c.cake_dl_flow_mode == 6);
+    CHECK(c.cake_ul_flow_mode == 5);
+    CHECK(c.cake_atm == 2);
+    CHECK(c.cake_ack_filter == 2);
+    CHECK(c.cake_mq == 1);
+    CHECK(c.cake_memlimit_bytes == 32768u * 1024u);
+
+    /* Legacy numeric values still work. */
+    uci_test_reset();
+    uci_test_set_string("cake_diffserv", "1");
+    uci_test_set_string("cake_flow_mode", "7");
+    uci_test_set_string("cake_dl_flow_mode", "-1");
+    uci_test_set_string("cake_ul_flow_mode", "-1");
+    uci_test_set_string("cake_atm", "1");
+    uci_test_set_string("cake_ack_filter", "1");
+    CHECK(config_load("wan", &c) == 0);
+    CHECK(c.cake_diffserv == 1);
+    CHECK(c.cake_dl_flow_mode == 7);
+    CHECK(c.cake_ul_flow_mode == 7);
+    CHECK(c.cake_atm == 1);
+    CHECK(c.cake_ack_filter == 1);
+
+    /* Unknown symbolic values keep defaults; overflow memlimit rejected. */
+    uci_test_reset();
+    uci_test_set_string("cake_diffserv", "not-a-mode");
+    uci_test_set_string("cake_atm", "not-atm");
+    uci_test_set_string("cake_memlimit_kb", "4294967295");
+    CHECK(config_load("wan", &c) == 0);
+    CHECK(c.cake_diffserv == 1);
+    CHECK(c.cake_atm == 0);
+    CHECK(c.cake_memlimit_bytes == 0);
+
+    /* link_layer presets override explicit overhead/mpu/atm. */
+    uci_test_reset();
+    uci_test_set_string("link_layer", "pppoe-ptm");
+    uci_test_set_string("cake_overhead", "99");
+    uci_test_set_string("cake_mpu", "99");
+    uci_test_set_string("cake_atm", "0");
+    CHECK(config_load("wan", &c) == 0);
+    CHECK(c.cake_overhead == 30);
+    CHECK(c.cake_mpu == 0);
+    CHECK(c.cake_atm == 2);
+
+    uci_test_reset();
+    uci_test_set_string("link_layer", "ethernet");
+    CHECK(config_load("wan", &c) == 0);
+    CHECK(c.cake_overhead == 38);
+    CHECK(c.cake_mpu == 84);
+    CHECK(c.cake_atm == 0);
+
+    /* Legacy config with no link_layer preserves explicit values. */
+    uci_test_reset();
+    uci_test_set_string("cake_overhead", "18");
+    uci_test_set_string("cake_mpu", "64");
+    uci_test_set_string("cake_atm", "1");
+    CHECK(config_load("wan", &c) == 0);
+    CHECK(c.cake_overhead == 18);
+    CHECK(c.cake_mpu == 64);
+    CHECK(c.cake_atm == 1);
+
+    /* Unknown preset keeps explicit values, does not crash. */
+    uci_test_reset();
+    uci_test_set_string("link_layer", "bogus");
+    uci_test_set_string("cake_overhead", "8");
+    CHECK(config_load("wan", &c) == 0);
+    CHECK(c.cake_overhead == 8);
+}
+
 int main(void)
 {
     test_defaults();
@@ -243,6 +326,7 @@ int main(void)
     test_reflectors_uci_list_reservoir();
     test_reflectors_file();
     test_static_mode_and_derive();
+    test_cake_string_enums_and_presets();
     printf("test_config: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

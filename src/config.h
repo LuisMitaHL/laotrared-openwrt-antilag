@@ -259,6 +259,20 @@ typedef struct {
      */
     int      cake_split_gso;
 
+    /*
+     * cake_mq – try the multiqueue CAKE qdisc ("cake_mq") on the
+     * upload/egress path, falling back to plain "cake" when the kernel
+     * does not support it.  0 = plain cake (default).
+     * UCI option: cake_mq
+     */
+    int      cake_mq;
+
+    /*
+     * cake_memlimit_bytes – CAKE memory limit in bytes (0 = CAKE default).
+     * UCI option: cake_memlimit_kb (converted to bytes on load)
+     */
+    uint32_t cake_memlimit_bytes;
+
     /* ── Pinger mode ──────────────────────────────────────────────────
      *
      * ping_type – selects the ICMP packet type used for OWD measurement.

@@ -334,6 +334,8 @@ void config_set_defaults(cake_config_t *cfg)
     cfg->cake_atm        = 0;   /* CAKE_ATM_NONE       – no ATM cells         */
     cfg->cake_rtt_us     = 0;              /* CAKE default 100 ms      */
     cfg->cake_split_gso  = 1;             /* split GSO ON             */
+    cfg->cake_mq         = 0;             /* plain cake by default    */
+    cfg->cake_memlimit_bytes = 0;         /* CAKE default memory      */
 
     /* Pinger mode */
     cfg->ping_type = 0;                   /* ICMP echo (works everywhere) */
@@ -558,8 +560,92 @@ static int config_validate(cake_config_t *cfg)
     CLAMP(cfg->cake_ul_flow_mode, 0, 7);
     CLAMP(cfg->cake_atm, 0, 2);
     CLAMP(cfg->cake_ack_filter, 0, 2);
+    CLAMP(cfg->cake_mq, 0, 1);
 
     return ok ? 0 : -1;
+}
+
+/* ── symbolic CAKE option parsing ───────────────────────────── */
+
+struct name_val { const char *name; int val; };
+
+static const struct name_val diffserv_tbl[] = {
+    { "diffserv3", 0 }, { "diffserv4", 1 }, { "diffserv8", 2 },
+    { "besteffort", 3 }, { "precedence", 4 }, { NULL, 0 }
+};
+
+static const struct name_val flow_tbl[] = {
+    { "flowblind", 0 }, { "none", 0 }, { "srchost", 1 }, { "dsthost", 2 },
+    { "hosts", 3 }, { "flows", 4 }, { "dual-srchost", 5 },
+    { "dual-dsthost", 6 }, { "triple-isolate", 7 }, { "triple", 7 },
+    { NULL, 0 }
+};
+
+static const struct name_val ack_tbl[] = {
+    { "no-ack-filter", 0 }, { "off", 0 }, { "none", 0 },
+    { "ack-filter", 1 }, { "ack-filter-aggressive", 2 },
+    { "aggressive", 2 }, { NULL, 0 }
+};
+
+static const struct name_val atm_tbl[] = {
+    { "noatm", 0 }, { "none", 0 }, { "atm", 1 }, { "ptm", 2 }, { NULL, 0 }
+};
+
+struct link_preset {
+    const char *name;
+    int32_t     overhead;
+    uint32_t    mpu;
+    int         atm;
+};
+
+/* Values from tc-cake(8).  INT32_MIN means omit overhead (CAKE default). */
+static const struct link_preset link_presets[] = {
+    { "raw",             INT32_MIN, 0,  0 },
+    { "ethernet",        38,        84, 0 },
+    { "ethernet-vlan",   42,        84, 0 },
+    { "docsis",          18,        64, 0 },
+    { "pppoe-ptm",       30,        0,  2 },
+    { "bridged-ptm",     22,        0,  2 },
+    { "pppoe-llcsnap",   40,        0,  1 },
+    { "pppoe-vcmux",     32,        0,  1 },
+    { "pppoa-llc",       14,        0,  1 },
+    { "pppoa-vcmux",     10,        0,  1 },
+    { "bridged-llcsnap", 32,        0,  1 },
+    { "bridged-vcmux",   24,        0,  1 },
+    { "ipoa-llcsnap",    16,        0,  1 },
+    { "ipoa-vcmux",      8,         0,  1 },
+    { NULL, 0, 0, 0 }
+};
+
+/*
+ * parse_enum_strict – parse a UCI enum option that may be EITHER a
+ * legacy integer string or a symbolic name.  Numeric out-of-range
+ * values are still returned so config_validate() can clamp them as
+ * before; unknown symbolic names log a warning and keep the default.
+ */
+static int parse_enum_strict(const char *opt, const char *v,
+                             const struct name_val *tbl, int def)
+{
+    const char *p = skip_space(v);
+    long n;
+    const struct name_val *e;
+
+    if (!v || !*p)
+        return def;
+
+    if ((*p >= '0' && *p <= '9') || *p == '-' || *p == '+') {
+        if (parse_long_strict(v, &n) == 0 && n >= INT_MIN && n <= INT_MAX)
+            return (int)n;
+        log_bad_value(opt, v);
+        return def;
+    }
+
+    for (e = tbl; e->name; e++)
+        if (strcasecmp(p, e->name) == 0)
+            return e->val;
+
+    log_bad_value(opt, v);
+    return def;
 }
 
 /* ── UCI load ────────────────────────────────────────────────── */
@@ -732,25 +818,71 @@ int config_load(const char *section_name, cake_config_t *cfg)
     UCI_U32(cake_mpu,        "cake_mpu");
     UCI_INT(cake_nat,        "cake_nat");
     UCI_INT(cake_wash,       "cake_wash");
-    UCI_INT(cake_ack_filter, "cake_ack_filter");
-    UCI_INT(cake_diffserv,   "cake_diffserv");
-    UCI_INT(cake_flow_mode,  "cake_flow_mode");
+    UCI_INT(cake_split_gso,  "cake_split_gso");
+    UCI_INT(cake_mq,         "cake_mq");
+
+    /*
+     * Symbolic enum values are accepted alongside the legacy numeric
+     * values.  Invalid strings fall back to the previous defaults.
+     */
+    v = uci_get(ctx, sec, "cake_diffserv");
+    if (v)
+        cfg->cake_diffserv = parse_enum_strict("cake_diffserv", v,
+                                               diffserv_tbl,
+                                               cfg->cake_diffserv);
+    v = uci_get(ctx, sec, "cake_ack_filter");
+    if (v)
+        cfg->cake_ack_filter = parse_enum_strict("cake_ack_filter", v,
+                                                 ack_tbl,
+                                                 cfg->cake_ack_filter);
+    v = uci_get(ctx, sec, "cake_flow_mode");
+    if (v)
+        cfg->cake_flow_mode = parse_enum_strict("cake_flow_mode", v,
+                                                flow_tbl,
+                                                cfg->cake_flow_mode);
 
     v = uci_get(ctx, sec, "cake_dl_flow_mode");
     if (v) {
-        long n;
-        if (parse_long_strict(v, &n) == 0 && n >= -1 && n <= INT_MAX)
-            cfg->cake_dl_flow_mode = (int)n;
+        if (strcasecmp(skip_space(v), "inherit") == 0)
+            cfg->cake_dl_flow_mode = -1;
         else
-            log_bad_value("cake_dl_flow_mode", v);
+            cfg->cake_dl_flow_mode = parse_enum_strict("cake_dl_flow_mode", v,
+                                                       flow_tbl,
+                                                       cfg->cake_dl_flow_mode);
     }
     v = uci_get(ctx, sec, "cake_ul_flow_mode");
     if (v) {
-        long n;
-        if (parse_long_strict(v, &n) == 0 && n >= -1 && n <= INT_MAX)
-            cfg->cake_ul_flow_mode = (int)n;
+        if (strcasecmp(skip_space(v), "inherit") == 0)
+            cfg->cake_ul_flow_mode = -1;
         else
-            log_bad_value("cake_ul_flow_mode", v);
+            cfg->cake_ul_flow_mode = parse_enum_strict("cake_ul_flow_mode", v,
+                                                       flow_tbl,
+                                                       cfg->cake_ul_flow_mode);
+    }
+
+    v = uci_get(ctx, sec, "cake_atm");
+    if (v)
+        cfg->cake_atm = parse_enum_strict("cake_atm", v, atm_tbl,
+                                          cfg->cake_atm);
+
+    /*
+     * link_layer – tc-cake link-layer preset.  Absent ("custom" legacy
+     * behaviour) keeps the explicit cake_overhead/cake_mpu/cake_atm
+     * options loaded above.  A recognised preset overrides them.
+     */
+    v = uci_get(ctx, sec, "link_layer");
+    if (v && strcasecmp(skip_space(v), "custom") != 0) {
+        const struct link_preset *p;
+        for (p = link_presets; p->name; p++)
+            if (strcasecmp(skip_space(v), p->name) == 0)
+                break;
+        if (p->name) {
+            cfg->cake_overhead = p->overhead;
+            cfg->cake_mpu      = p->mpu;
+            cfg->cake_atm      = p->atm;
+        } else {
+            log_bad_value("link_layer", v);
+        }
     }
 
     /* Resolve direction-specific values: fall back to cake_flow_mode if -1 */
@@ -758,8 +890,6 @@ int config_load(const char *section_name, cake_config_t *cfg)
         cfg->cake_dl_flow_mode = cfg->cake_flow_mode;
     if (cfg->cake_ul_flow_mode < 0)
         cfg->cake_ul_flow_mode = cfg->cake_flow_mode;
-    UCI_INT(cake_atm,        "cake_atm");
-    UCI_INT(cake_split_gso,  "cake_split_gso");
 
     /* cake_rtt_ms: UCI in ms > stored as µs (uint32_t) */
     v = uci_get(ctx, sec, "cake_rtt_ms");
@@ -770,6 +900,17 @@ int config_load(const char *section_name, cake_config_t *cfg)
             cfg->cake_rtt_us = (uint32_t)n;
         else
             log_bad_value("cake_rtt_ms", v);
+    }
+
+    /* cake_memlimit_kb: UCI in KiB > stored as bytes (uint32_t) */
+    v = uci_get(ctx, sec, "cake_memlimit_kb");
+    if (v) {
+        uint32_t kb;
+        if (parse_uint32_strict(v, &kb) == 0 &&
+            kb <= UINT32_MAX / 1024u)
+            cfg->cake_memlimit_bytes = kb * 1024u;
+        else
+            log_bad_value("cake_memlimit_kb", v);
     }
 
     UCI_STR(reflectors_file, "reflectors_file");
