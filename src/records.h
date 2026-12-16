@@ -33,6 +33,7 @@ typedef struct {
 typedef struct {
     int64_t     ts_ms;
     const char *reflector;
+    const char *replacement;
     const char *event;
     const char *reason;
     int         spare;
@@ -50,6 +51,8 @@ typedef struct {
     uint32_t    replacements;
     const char *state;
 } records_summary_t;
+
+int64_t records_now_ms(void);
 
 int records_format_data(char *buf, size_t len, const records_data_t *r);
 int records_format_shaper(char *buf, size_t len, const records_shaper_t *r);

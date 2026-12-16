@@ -44,11 +44,11 @@ int main(void)
     check_contains(buf, "LOAD ts_ms=43 dir=dl old=idle new=high");
 
     records_reflector_t r = {
-        .ts_ms = 44, .reflector = "8.8.8.8", .event = "replace",
-        .reason = "timeout", .spare = 3,
+        .ts_ms = 44, .reflector = "8.8.8.8", .replacement = "1.0.0.1",
+        .event = "replace", .reason = "timeout", .spare = 3,
     };
     CHECK(records_format_reflector(buf, sizeof(buf), &r) > 0);
-    check_contains(buf, "REFLECTOR ts_ms=44 reflector=8.8.8.8 event=replace reason=timeout spare=3");
+    check_contains(buf, "REFLECTOR ts_ms=44 reflector=8.8.8.8 replacement=1.0.0.1 event=replace reason=timeout spare=3");
 
     records_summary_t sm = {
         .ts_ms = 45, .uptime_s = 10, .dl_kbps = 20000, .ul_kbps = 15000,
@@ -58,6 +58,8 @@ int main(void)
     CHECK(records_format_summary(buf, sizeof(buf), &sm) > 0);
     check_contains(buf, "SUMMARY ts_ms=45 uptime_s=10 dl_kbps=20000 ul_kbps=15000");
     check_contains(buf, "dl_owd_ms=10.50 ul_owd_ms=11.25 active=6 spare=4 replacements=2 state=running");
+
+    CHECK(records_now_ms() > 1000000000000LL);
 
     records_data_t n = { .reflector = NULL, .load = NULL };
     CHECK(records_format_data(buf, sizeof(buf), &n) > 0);

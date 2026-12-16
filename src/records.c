@@ -1,7 +1,18 @@
+#define _POSIX_C_SOURCE 200809L
+
 #include "records.h"
 
 #include <stdio.h>
 #include <syslog.h>
+#include <time.h>
+
+int64_t records_now_ms(void)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_REALTIME, &ts) != 0)
+        return 0;
+    return (int64_t)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
+}
 
 static const char *dir_name(int dir)
 {
@@ -40,8 +51,10 @@ int records_format_load(char *buf, size_t len, const records_load_t *r)
 int records_format_reflector(char *buf, size_t len, const records_reflector_t *r)
 {
     return snprintf(buf, len,
-        "REFLECTOR ts_ms=%lld reflector=%s event=%s reason=%s spare=%d",
+        "REFLECTOR ts_ms=%lld reflector=%s replacement=%s event=%s "
+        "reason=%s spare=%d",
         (long long)r->ts_ms, r->reflector ? r->reflector : "-",
+        r->replacement ? r->replacement : "-",
         r->event ? r->event : "-", r->reason ? r->reason : "-",
         r->spare);
 }
