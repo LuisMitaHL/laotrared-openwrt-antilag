@@ -243,6 +243,34 @@ static void test_static_mode_and_derive(void)
     CHECK(c.base_dl_shaper_rate_kbps == 50000);
     CHECK(c.base_ul_shaper_rate_kbps == 20000);
 
+    /* Static mode must not clamp fixed rates to the dynamic max defaults. */
+    uci_test_reset();
+    uci_test_set_section("wan");
+    uci_test_set_string("mode", "static");
+    uci_test_set_string("enabled", "1");
+    uci_test_set_string("dl_if", "ifb-wan");
+    uci_test_set_string("ul_if", "pppoe-wan");
+    uci_test_set_string("base_dl_shaper_rate_kbps", "150000");
+    uci_test_set_string("base_ul_shaper_rate_kbps", "73000");
+    CHECK(config_load("wan", &c) == 0);
+    CHECK(c.mode == MODE_STATIC);
+    CHECK(c.base_dl_shaper_rate_kbps == 150000);
+    CHECK(c.base_ul_shaper_rate_kbps == 73000);
+
+    /* Dynamic mode still enforces the min/max envelope. */
+    uci_test_reset();
+    uci_test_set_section("wan");
+    uci_test_set_string("mode", "dynamic");
+    uci_test_set_string("enabled", "1");
+    uci_test_set_string("dl_if", "ifb-wan");
+    uci_test_set_string("ul_if", "pppoe-wan");
+    uci_test_set_string("base_dl_shaper_rate_kbps", "150000");
+    uci_test_set_string("base_ul_shaper_rate_kbps", "73000");
+    CHECK(config_load("wan", &c) == 0);
+    CHECK(c.mode == MODE_DYNAMIC);
+    CHECK(c.base_dl_shaper_rate_kbps == 80000);
+    CHECK(c.base_ul_shaper_rate_kbps == 35000);
+
     uci_test_reset();
     uci_test_set_string("dl_if", "ifb-pppoe-wentel6");
     uci_test_set_string("ul_if", "pppoe-wentel6");

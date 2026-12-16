@@ -1533,8 +1533,21 @@ static int static_apply(const char *section)
     char lock_path[96];
     int  lock_fd = -1;
     int  lock_rc;
+    int  lock_wait_ms;
     snprintf(lock_path, sizeof(lock_path), "/var/run/antilag-%s.lock", section);
-    lock_rc = instance_lock_acquire(lock_path, &lock_fd);
+    /* On a dynamic -> static switch the old daemon may still be
+     * tearing down and releasing its lock.  Wait briefly for it. */
+    for (lock_wait_ms = 0; lock_wait_ms <= 2000; lock_wait_ms += 50) {
+        lock_rc = instance_lock_acquire(lock_path, &lock_fd);
+        if (lock_rc != 1)
+            break;
+        if (lock_wait_ms == 2000)
+            break;
+        {
+            struct timespec ts = { .tv_sec = 0, .tv_nsec = 50000000L };
+            nanosleep(&ts, NULL);
+        }
+    }
     if (lock_rc == 1) {
         syslog(LOG_WARNING,
                "apply: instance '%s' is already active (lock %s busy)",

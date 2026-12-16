@@ -525,22 +525,31 @@ static int config_validate(cake_config_t *cfg)
         ok = 0;
     }
 
+    if (cfg->mode == MODE_DYNAMIC) {
 #define CHECK_RATES(d) \
-    if (cfg->min_##d##_shaper_rate_kbps < 64) \
-        cfg->min_##d##_shaper_rate_kbps = 64; \
-    if (cfg->min_##d##_shaper_rate_kbps > cfg->max_##d##_shaper_rate_kbps) { \
-        config_log(LOG_ERR, "config: min_" #d "_shaper_rate_kbps (%u) > max (%u)", \
-               cfg->min_##d##_shaper_rate_kbps, \
-               cfg->max_##d##_shaper_rate_kbps); \
-        ok = 0; \
-    } else { \
-        CLAMP(cfg->base_##d##_shaper_rate_kbps, \
-              cfg->min_##d##_shaper_rate_kbps, \
-              cfg->max_##d##_shaper_rate_kbps); \
-    }
-    CHECK_RATES(dl)
-    CHECK_RATES(ul)
+        if (cfg->min_##d##_shaper_rate_kbps < 64) \
+            cfg->min_##d##_shaper_rate_kbps = 64; \
+        if (cfg->min_##d##_shaper_rate_kbps > cfg->max_##d##_shaper_rate_kbps) { \
+            config_log(LOG_ERR, "config: min_" #d "_shaper_rate_kbps (%u) > max (%u)", \
+                   cfg->min_##d##_shaper_rate_kbps, \
+                   cfg->max_##d##_shaper_rate_kbps); \
+            ok = 0; \
+        } else { \
+            CLAMP(cfg->base_##d##_shaper_rate_kbps, \
+                  cfg->min_##d##_shaper_rate_kbps, \
+                  cfg->max_##d##_shaper_rate_kbps); \
+        }
+        CHECK_RATES(dl)
+        CHECK_RATES(ul)
 #undef CHECK_RATES
+    } else {
+        /* Static mode ignores the dynamic min/max envelope; those
+         * options are hidden in the UI and default to 80/35 Mbps. */
+        if (cfg->base_dl_shaper_rate_kbps < 64)
+            cfg->base_dl_shaper_rate_kbps = 64;
+        if (cfg->base_ul_shaper_rate_kbps < 64)
+            cfg->base_ul_shaper_rate_kbps = 64;
+    }
 
     if (cfg->no_reflectors < 1) {
         config_log(LOG_ERR, "config: no usable reflectors");

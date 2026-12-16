@@ -184,6 +184,15 @@ restart() {
     start
 }
 
+wait_for_dynamic_stop() {
+    local i=0
+    while pidof antilag >/dev/null 2>&1; do
+        [ "$i" -ge 200 ] && break
+        sleep 0.05
+        i=$((i + 1))
+    done
+}
+
 reload_service() {
     local dyn_sig saved_dyn
     if ! validate_config; then
@@ -191,23 +200,27 @@ reload_service() {
         return 1
     fi
 
-    # Static instances are independent and can be re-applied selectively.
-    config_foreach apply_static_if_changed antilag
-    cleanup_removed_static
-
-    # Dynamic instances share one procd service; restart them only when their
-    # configuration actually changed.  If the service was stopped there is no
-    # saved signature, so reload cold-starts it.  Use start(), not
-    # start_service(): only start() wraps start_service() in the procd
-    # service context required to register instances.
+    # Dynamic instances share one procd service; check their signature first.
+    # If it changed (including a dynamic -> static or static -> dynamic mode
+    # switch), stop everything before applying static sections so the old
+    # daemon's per-instance lock is free.  Use start(), not start_service():
+    # only start() wraps start_service() in the procd service context required
+    # to register instances.
     dyn_sig="$(dynamic_signature)"
     saved_dyn="$(cat /var/run/antilag-dynamic.md5 2>/dev/null)"
     if [ "$saved_dyn" != "$dyn_sig" ]; then
         trap '' TERM
         stop
         trap - TERM
+        wait_for_dynamic_stop
         start
+        return $?
     fi
+
+    # Dynamic config is unchanged: static instances are independent and can
+    # be re-applied selectively.
+    config_foreach apply_static_if_changed antilag
+    cleanup_removed_static
     return 0
 }
 
