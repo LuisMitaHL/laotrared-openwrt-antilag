@@ -33,7 +33,10 @@ test_instance_lock: test_instance_lock.c ../src/instance_lock.c ../src/instance_
 test_records: test_records.c ../src/records.c ../src/records.h
 	$(CC) $(CFLAGS) -I../src -o $@ test_records.c ../src/records.c
 
-test: test_config test_rate_monitor test_control test_ubus_status test_tc_stats test_instance_lock test_records
+test_history: test_history.c ../src/history.c ../src/history.h
+	$(CC) $(CFLAGS) -I../src -o $@ test_history.c ../src/history.c
+
+test: test_config test_rate_monitor test_control test_ubus_status test_tc_stats test_instance_lock test_records test_history
 	mkdir -p $(TESTNET)/ifb0/statistics \
 	         $(TESTNET)/wan/statistics \
 	         $(TESTNET)/eth0/statistics
@@ -44,6 +47,7 @@ test: test_config test_rate_monitor test_control test_ubus_status test_tc_stats 
 	./test_tc_stats
 	./test_instance_lock
 	./test_records
+	./test_history
 
 clean:
-	rm -f test_config test_rate_monitor test_control test_ubus_status test_tc_stats test_instance_lock test_records
+	rm -f test_config test_rate_monitor test_control test_ubus_status test_tc_stats test_instance_lock test_records test_history
