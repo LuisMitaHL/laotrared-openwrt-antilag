@@ -79,26 +79,41 @@ make package/antilag/compile V=s
 
 ## Diagnostic records
 
-Set `option log_records '1'` in a dynamic instance to emit structured records
-to syslog: `DATA` (per ping reply, per direction), `SHAPER` (rate changes),
-`LOAD` (load class transitions), `REFLECTOR` (replacement/unavailable events)
-and `SUMMARY` (every 5 seconds). Records are opt-in because `DATA` is emitted
-for every ping reply; file logging and rotation are not included.
+Set `option log_records '1'` in a dynamic instance to emit compact
+single-line JSON records to syslog. Each line starts with a one-letter record
+tag followed immediately by a JSON object with short keys and no whitespace:
+
+- `D{"ts":…,"d":"dl|ul","r":"…","o":…,"do":…,"cr":…,"l":"…"}` — one per ping
+  reply and direction: timestamp (ms), OWD, OWD delta, compensated RTT (ms),
+  reflector and load class.
+- `S{"ts":…,"d":"dl|ul","i":"…","old":…,"new":…,"l":"…"}` — shaper rate change
+  in kbps.
+- `L{"ts":…,"d":"dl|ul","old":"…","new":"…"}` — load class transition.
+- `R{"ts":…,"r":"…","to":"…","ev":"…","why":"…","sp":…}` — reflector
+  replacement/unavailable event.
+- `U{"ts":…,"up":…,"dl":…,"ul":…,"dlo":…,"ulo":…,"n":…,"sp":…,"rep":…,"st":"…"}`
+  — summary every 5 seconds: shaper rates (kbps), mean OWD baselines (ms),
+  active/spare counts, replacements and daemon state.
+
+Records are opt-in because `D` is emitted per ping reply; file logging and
+rotation are not included.
 
 Set `option log_census '1'` for a lower-volume diagnostic census (independent
 of `log_records`; no shaping behavior changes):
 
-- `META` — once at startup: version, kernel, interfaces, configured base/max
-  rates, ping type/DSCP, reflector counts, CAKE options, and whether the
-  aggregate TCP census is available (`tcp_census=1`).
-- `CENSUS` — every 5 seconds: daemon state, shaper/achieved rates, OWD
-  baselines and deltas, load classes, reflector counts, CAKE capacity/memory,
-  per-direction tin totals (backlog, dropped/ECN packets, worst-tin average
-  delay), and aggregate TCP socket census (`tcp_sockets`, RTT p50/p90,
-  average RTT variance, retransmits, unacked/notsent, rqueue/wqueue bytes).
-  The TCP census uses `NETLINK_SOCK_DIAG` read-only and keeps only aggregate
-  numbers — no addresses, ports, payloads, or per-flow records. If sock_diag
-  is unavailable, `tcp_ok=0` and the TCP fields are zero.
+- `M{"ts":…,"v":"…","k":"…","dlif":"…","ulif":"…","pt":"…","pd":…,"nr":…,"np":…,"ov":…,"mpu":…,"diff":…,"dlf":…,"ulf":…,"rtt":…,"mem":…,"dlb":…,"ulb":…,"dlx":…,"ulx":…,"tcp":…}`
+  — once at startup: version, kernel, interfaces, ping type/DSCP, reflector
+  counts, CAKE options, base/max shaper rates (kbps) and whether aggregate TCP
+  census is available (`tcp=1`).
+- `C{"ts":…,"up":…,"st":"…","sh":[dl,ul],"ac":[dl,ul],"ld":[dl,ul],"owd":[dl,ul],"dlt":[dl,ul],"rf":[active,spare,repl],"ck":{"cap":[dl,ul],"mem":[[used,limit],[used,limit]],"bk":[dl,ul],"dr":[dl,ul],"ecn":[dl,ul],"dly":[dl,ul]},"tcp":{"ok":…,"n":…,"p50":…,"p90":…,"var":…,"rtx":…,"un":…,"ns":…,"rq":…,"wq":…}}`
+  — every 5 seconds: daemon state, shaper/achieved rates (kbps), load classes,
+  OWD baselines and deltas (ms), reflector counts, CAKE capacity/memory,
+  per-direction tin totals (backlog bytes, dropped/ECN packets, worst-tin
+  average delay µs), and aggregate TCP socket census (`n` sockets, RTT
+  p50/p90, average RTT variance, retransmits, unacked/notsent, rqueue/wqueue
+  bytes). The TCP census uses `NETLINK_SOCK_DIAG` read-only and keeps only
+  aggregate numbers — no addresses, ports, payloads, or per-flow records. If
+  sock_diag is unavailable, `tcp.ok=0` and the TCP fields are zero.
 
 Example capture from a router (host-side, no daemon file writer):
 

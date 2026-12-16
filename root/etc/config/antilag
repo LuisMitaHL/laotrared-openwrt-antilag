@@ -123,16 +123,16 @@ config antilag 'wan'
     #   0 = silent (default), 1 = log each failure streak once
     option qdisc_stats_debug                  '0'
 
-    # log_records: emit structured DATA/SHAPER/LOAD/REFLECTOR/SUMMARY
-    # records to syslog (cake-autorate-compatible record names).
-    #   0 = off (default), 1 = enabled (DATA is emitted per ping reply)
+    # log_records: emit compact single-line JSON diagnostic records to syslog
+    # (D/S/L/R/U tags for DATA/SHAPER/LOAD/REFLECTOR/SUMMARY).
+    #   0 = off (default), 1 = enabled (D is emitted per ping reply)
     option log_records                        '0'
 
-    # log_census: emit opt-in diagnostic census records to syslog:
-    #   META   – once at startup (version, kernel, interfaces, config, CAKE,
-    #            TCP census availability)
-    #   CENSUS – every 5 s (state, rates, OWD, load, CAKE tin totals,
-    #            aggregate TCP socket census; no addresses/ports)
+    # log_census: emit opt-in compact JSON census records to syslog:
+    #   M – once at startup (version, kernel, interfaces, config, CAKE,
+    #       TCP census availability)
+    #   C – every 5 s (state, rates, OWD, load, CAKE tin totals,
+    #       aggregate TCP socket census; no addresses/ports)
     #   0 = off (default), 1 = enabled
     option log_census                         '0'
 
