@@ -708,6 +708,9 @@ function buildInstanceBlock(inst, withTins) {
             }, _('Measurement probes') + ': ' + probe));
         }
 
+        if (st.reflectors && st.reflectors.length)
+            parts.push(buildReflectorTable(st));
+
         var charts = buildCharts(inst.sid);
         if (charts)
             parts.push(charts);
