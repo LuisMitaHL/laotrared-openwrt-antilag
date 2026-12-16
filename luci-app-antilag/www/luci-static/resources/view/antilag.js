@@ -14,6 +14,66 @@ var callInitAction = rpc.declare({
     expect: { result: false }
 });
 
+var callValidate = rpc.declare({
+    object: 'luci.antilag',
+    method: 'validate',
+    params: [ 'section' ],
+    expect: { ok: false, output: '' }
+});
+
+/*
+ * validateConfig – run `antilag validate` for all enabled instances.
+ * Returns { ok, output, rpcError } so callers can distinguish a config
+ * error from a missing/broken rpcd helper.
+ */
+function validateConfig() {
+    return callValidate('')
+        .then(function(res) {
+            return {
+                ok: !!res.ok,
+                output: res.output || '',
+                rpcError: false
+            };
+        })
+        .catch(function(err) {
+            return {
+                ok: false,
+                output: err && err.message ? err.message : String(err),
+                rpcError: true
+            };
+        });
+}
+
+function validationNotification(title, res) {
+    var children = [ E('p', {}, title) ];
+
+    if (res.output)
+        children.push(E('pre', {
+            'style': 'white-space:pre-wrap;margin:0.25em 0 0'
+        }, res.output));
+
+    return E('div', {}, children);
+}
+
+function showValidationResult(res) {
+    if (res.rpcError) {
+        ui.addNotification(null,
+            E('p', _('Validation RPC error: %s').format(res.output)),
+            'error');
+        return;
+    }
+
+    if (res.ok) {
+        ui.addNotification(null,
+            validationNotification(_('Configuration is valid.'), res),
+            'info');
+    } else {
+        ui.addNotification(null,
+            validationNotification(_('Configuration validation failed:'), res),
+            'error');
+    }
+}
+
 /*
  * makeServiceButton – returns a <button> DOM node that calls callInitAction,
  * disables itself while pending, and shows a success/error notification.
@@ -27,11 +87,28 @@ function makeServiceButton(label, style, action) {
             return callInitAction('antilag', action)
                 .then(function(res) {
                     btn.disabled = false;
-                    ui.addNotification(null,
-                        E('p', res
-                            ? _('Service %s successful.').format(action)
-                            : _('Service %s failed.').format(action)),
-                        res ? 'info' : 'error');
+                    if (res) {
+                        ui.addNotification(null,
+                            E('p', _('Service %s successful.').format(action)),
+                            'info');
+                        return;
+                    }
+
+                    if (action === 'stop') {
+                        ui.addNotification(null,
+                            E('p', _('Service %s failed.').format(action)),
+                            'error');
+                        return;
+                    }
+
+                    return validateConfig().then(function(val) {
+                        if (!val.rpcError && !val.ok)
+                            showValidationResult(val);
+                        else
+                            ui.addNotification(null,
+                                E('p', _('Service %s failed.').format(action)),
+                                'error');
+                    });
                 })
                 .catch(function(err) {
                     btn.disabled = false;
@@ -41,6 +118,21 @@ function makeServiceButton(label, style, action) {
                 });
         }
     }, label);
+}
+
+function makeValidateButton() {
+    return E('button', {
+        'class': 'btn cbi-button cbi-button-action',
+        'title': _('Validate the saved configuration for all enabled instances'),
+        'click': function(ev) {
+            var btn = ev.currentTarget;
+            btn.disabled = true;
+            return validateConfig().then(function(res) {
+                btn.disabled = false;
+                showValidationResult(res);
+            });
+        }
+    }, _('Validate'));
 }
 
 /*
@@ -86,8 +178,21 @@ return view.extend({
     handleSaveApply: function(ev, mode) {
         return this.handleSave(ev).then(function() {
             return ui.changes.apply(mode).then(function() {
-                return callInitAction('antilag', 'restart')
-                    .catch(function() { /* ignore if service not present yet */ });
+                return validateConfig().then(function(val) {
+                    if (!val.rpcError && !val.ok) {
+                        showValidationResult(val);
+                        return;
+                    }
+
+                    return callInitAction('antilag', 'restart')
+                        .then(function(res) {
+                            if (!res)
+                                ui.addNotification(null,
+                                    E('p', _('Service restart failed.')),
+                                    'error');
+                        })
+                        .catch(function() { /* ignore if service not present yet */ });
+                });
             });
         });
     },
@@ -831,7 +936,8 @@ return view.extend({
                     }, [
                         makeServiceButton(_('Start'),   'apply',  'start'),
                         makeServiceButton(_('Stop'),    'reset',  'stop'),
-                        makeServiceButton(_('Restart'), 'reload', 'restart')
+                        makeServiceButton(_('Restart'), 'reload', 'restart'),
+                        makeValidateButton()
                     ])
                 ])
             ]);
