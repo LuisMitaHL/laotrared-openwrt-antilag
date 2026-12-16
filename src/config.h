@@ -143,6 +143,14 @@ typedef struct {
      */
     int      qdisc_stats_debug;
 
+    /*
+     * log_records – emit structured cake-autorate-compatible records to
+     * syslog: DATA, SHAPER, REFLECTOR, SUMMARY and LOAD.  Off by default
+     * because DATA is emitted per ping reply.
+     * UCI option: log_records (dynamic instances only)
+     */
+    int      log_records;
+
     /* ── Standalone CAKE qdisc setup options ──────────────────────────
      *
      * These control how the daemon creates the CAKE qdiscs at startup.
