@@ -117,18 +117,109 @@ function fmtUs(us) {
 var HISTORY_MAX = 60;
 var history = {};
 
+function toSigned32(v) {
+    var n = Number(v) || 0;
+    if (!isFinite(n))
+        return 0;
+    if (n > 2147483647)
+        n -= 4294967296;
+    return n;
+}
+
+function loadValue(name) {
+    if (name === 'low')
+        return 1;
+    if (name === 'high')
+        return 2;
+    if (name === 'bufferbloat')
+        return 3;
+    return 0;
+}
+
+function fmtLoadValue(v) {
+    var n = Math.max(0, Math.min(3, Math.round(Number(v) || 0)));
+    return [ _('Idle'), _('Low'), _('High'), _('Bufferbloat') ][n];
+}
+
+function newHistory(source) {
+    return {
+        source: source,
+        ts: 0,
+        span_s: 0,
+        dl: [], ul: [],
+        shaperDl: [], shaperUl: [],
+        owdDl: [], owdUl: [],
+        baseDl: [], baseUl: [],
+        loadDl: [], loadUl: []
+    };
+}
+
+function historyFromDaemon(points) {
+    if (!Array.isArray(points) || !points.length)
+        return null;
+
+    var h = newHistory('daemon');
+    var firstTs = 0, lastTs = 0;
+
+    points.forEach(function(p) {
+        if (!p || typeof p !== 'object')
+            return;
+        var ts = Number(p.ts_ms) || 0;
+        if (!firstTs && ts)
+            firstTs = ts;
+        lastTs = ts;
+
+        h.dl.push(Number(p.achieved_dl_kbps) || 0);
+        h.ul.push(Number(p.achieved_ul_kbps) || 0);
+        h.shaperDl.push(Number(p.shaper_dl_kbps) || 0);
+        h.shaperUl.push(Number(p.shaper_ul_kbps) || 0);
+        h.owdDl.push(toSigned32(p.delta_dl_ms10) / 10);
+        h.owdUl.push(toSigned32(p.delta_ul_ms10) / 10);
+        h.baseDl.push(toSigned32(p.baseline_dl_ms10) / 10);
+        h.baseUl.push(toSigned32(p.baseline_ul_ms10) / 10);
+        h.loadDl.push(loadValue(p.load_dl));
+        h.loadUl.push(loadValue(p.load_ul));
+    });
+
+    if (!h.dl.length)
+        return null;
+    h.ts = lastTs;
+    h.span_s = (firstTs && lastTs >= firstTs)
+        ? Math.round((lastTs - firstTs) / 1000)
+        : Math.max(0, h.dl.length - 1);
+    return h;
+}
+
+function avgReflectorBaselineMs10(st, key) {
+    var sum = 0, n = 0;
+    (st.reflectors || []).forEach(function(r) {
+        if (r && r.valid && Number(r[key]) > 0) {
+            sum += Number(r[key]);
+            n++;
+        }
+    });
+    return n ? Math.round((sum / n) / 100) : 0;
+}
+
 function recordHistory(sid, st) {
+    /* Prefer the daemon ring buffer when available (works across reloads
+     * and contains 120 one-second samples).  Fall back to a local
+     * browser-side ring for older daemons or status-file-only reads. */
+    var daemon = historyFromDaemon(st.history);
+    if (daemon) {
+        history[sid] = daemon;
+        return;
+    }
+
     var now = Date.now();
     var h = history[sid];
+    if (h && h.source === 'daemon')
+        h = null;
     if (h && now - h.ts < 1000)
         return;
 
-    if (!h) {
-        h = history[sid] = {
-            ts: 0,
-            dl: [], ul: [], owdDl: [], owdUl: []
-        };
-    }
+    if (!h)
+        h = history[sid] = newHistory('browser');
     h.ts = now;
 
     function push(arr, val) {
@@ -137,10 +228,17 @@ function recordHistory(sid, st) {
         arr.push(val);
     }
 
-    push(h.dl,    Number(st.achieved_dl_kbps) || 0);
-    push(h.ul,    Number(st.achieved_ul_kbps) || 0);
-    push(h.owdDl, (Number(st.avg_owd_dl_ms10) || 0) / 10);
-    push(h.owdUl, (Number(st.avg_owd_ul_ms10) || 0) / 10);
+    push(h.dl,       Number(st.achieved_dl_kbps) || 0);
+    push(h.ul,       Number(st.achieved_ul_kbps) || 0);
+    push(h.shaperDl, Number(st.shaper_dl_kbps) || 0);
+    push(h.shaperUl, Number(st.shaper_ul_kbps) || 0);
+    push(h.owdDl,    (Number(st.avg_owd_dl_ms10) || 0) / 10);
+    push(h.owdUl,    (Number(st.avg_owd_ul_ms10) || 0) / 10);
+    push(h.baseDl,   avgReflectorBaselineMs10(st, 'dl_baseline_us') / 10);
+    push(h.baseUl,   avgReflectorBaselineMs10(st, 'ul_baseline_us') / 10);
+    push(h.loadDl,   loadValue(st.load_dl));
+    push(h.loadUl,   loadValue(st.load_ul));
+    h.span_s = Math.max(0, h.dl.length - 1);
 }
 
 function svgEl(tag, attrs) {
@@ -212,7 +310,7 @@ function buildMiniChart(title, series, fmt, forceMinMax) {
         var pts = [];
         for (var i = 0; i < s.values.length; i++)
             pts.push(px(i, s.values.length).toFixed(1) + ',' + py(s.values[i]).toFixed(1));
-        svg.appendChild(svgEl('polyline', {
+        var attrs = {
             points: pts.join(' '),
             fill: 'none',
             stroke: s.color,
@@ -220,7 +318,10 @@ function buildMiniChart(title, series, fmt, forceMinMax) {
             'stroke-linejoin': 'round',
             'stroke-linecap': 'round',
             'vector-effect': 'non-scaling-stroke'
-        }));
+        };
+        if (s.dash)
+            attrs['stroke-dasharray'] = s.dash;
+        svg.appendChild(svgEl('polyline', attrs));
     });
 
     var latest = series.map(function(s) {
@@ -248,6 +349,14 @@ function buildMiniChart(title, series, fmt, forceMinMax) {
     ]);
 }
 
+function fmtSpan(s) {
+    if (!s || s <= 0)
+        return '';
+    if (s < 60)
+        return s + ' s';
+    return Math.round(s / 60) + ' min';
+}
+
 function buildCharts(sid) {
     var h = history[sid];
     if (!h || !h.dl.length)
@@ -257,7 +366,9 @@ function buildCharts(sid) {
         _('Throughput history'),
         [
             { label: _('DL achieved'), color: '#2b7de9', values: h.dl },
-            { label: _('UL achieved'), color: '#1a9e55', values: h.ul }
+            { label: _('UL achieved'), color: '#1a9e55', values: h.ul },
+            { label: _('DL shaper'), color: '#7fb3f5', values: h.shaperDl, dash: '5 4' },
+            { label: _('UL shaper'), color: '#7fd3a8', values: h.shaperUl, dash: '5 4' }
         ],
         fmtKbps, [0, 0]);
 
@@ -269,9 +380,31 @@ function buildCharts(sid) {
         ],
         function(v) { return v.toFixed(1) + ' ms'; }, [-5, 5]);
 
+    var baseline = buildMiniChart(
+        _('OWD baseline history'),
+        [
+            { label: _('DL'), color: '#2b7de9', values: h.baseDl },
+            { label: _('UL'), color: '#1a9e55', values: h.baseUl }
+        ],
+        function(v) { return v.toFixed(1) + ' ms'; });
+
+    var load = buildMiniChart(
+        _('Load history'),
+        [
+            { label: _('DL'), color: '#2b7de9', values: h.loadDl },
+            { label: _('UL'), color: '#1a9e55', values: h.loadUl }
+        ],
+        fmtLoadValue, [0, 3]);
+
+    var src = h.source === 'daemon' ? _('daemon') : _('browser');
+    var span = fmtSpan(h.span_s);
+    var title = _('Live history') + ' (' + src + ', ' + h.dl.length + ' ' +
+        _('samples') + (span ? ', ~' + span : '') + ')';
+
     return E('div', { 'class': 'cbi-section', 'style': 'margin-top:0.5em' }, [
-        E('h3', {}, _('Live history') + ' (' + _('last') + ' ' + h.dl.length + ' ' + _('samples') + ')'),
-        E('div', { 'style': 'display:flex;gap:0.8em;flex-wrap:wrap' }, [ throughput, owd ])
+        E('h3', {}, title),
+        E('div', { 'style': 'display:flex;gap:0.8em;flex-wrap:wrap' },
+            [ throughput, owd, baseline, load ])
     ]);
 }
 

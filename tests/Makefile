@@ -48,6 +48,11 @@ test: test_config test_rate_monitor test_control test_ubus_status test_tc_stats 
 	./test_instance_lock
 	./test_records
 	./test_history
+	if command -v node >/dev/null 2>&1; then \
+		node test_status_charts.js; \
+	else \
+		echo "test_status_charts: skipped (node not installed)"; \
+	fi
 
 clean:
 	rm -f test_config test_rate_monitor test_control test_ubus_status test_tc_stats test_instance_lock test_records test_history
