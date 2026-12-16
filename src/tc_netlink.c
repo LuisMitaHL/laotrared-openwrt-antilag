@@ -124,6 +124,7 @@ struct tc_nl_ctx {
     /* Per-interface opts cache (populated by tc_dl_setup / tc_ul_setup) */
     unsigned int      cached_ifindex[NL_CACHED_IFACES];
     cake_qdisc_opts_t cached_opts[NL_CACHED_IFACES];
+    unsigned char     cached_mq[NL_CACHED_IFACES];
     int               cached_count;
 };
 
@@ -335,7 +336,7 @@ static int nl_transact(tc_nl_ctx_t *ctx, char *buf, int msg_len)
 
 /* Store opts for an interface, replacing any existing entry for that ifindex */
 static void tc__cache_opts(tc_nl_ctx_t *ctx, unsigned int ifindex,
-                            const cake_qdisc_opts_t *opts)
+                            const cake_qdisc_opts_t *opts, int used_mq)
 {
     if (!opts) return;
 
@@ -343,16 +344,27 @@ static void tc__cache_opts(tc_nl_ctx_t *ctx, unsigned int ifindex,
     for (int i = 0; i < ctx->cached_count; i++) {
         if (ctx->cached_ifindex[i] == ifindex) {
             ctx->cached_opts[i] = *opts;
+            ctx->cached_mq[i]   = (unsigned char)(used_mq ? 1 : 0);
             return;
         }
     }
 
     /* Add new entry if there is room */
     if (ctx->cached_count < NL_CACHED_IFACES) {
-        ctx->cached_ifindex[ctx->cached_count] = ifindex;
-        ctx->cached_opts[ctx->cached_count]    = *opts;
-        ctx->cached_count++;
+        int i = ctx->cached_count++;
+        ctx->cached_ifindex[i] = ifindex;
+        ctx->cached_opts[i]    = *opts;
+        ctx->cached_mq[i]      = (unsigned char)(used_mq ? 1 : 0);
     }
+}
+
+static int tc__lookup_mq(const tc_nl_ctx_t *ctx, unsigned int ifindex)
+{
+    for (int i = 0; i < ctx->cached_count; i++) {
+        if (ctx->cached_ifindex[i] == ifindex)
+            return ctx->cached_mq[i] ? 1 : 0;
+    }
+    return 0;
 }
 
 /* Look up cached opts for an ifindex; returns NULL if not found */
@@ -541,6 +553,9 @@ static void tc__cake_fill_opts(char *buf, int *pos,
 
         if (opts->rtt_us)
             nl_put_u32(buf, pos, TCA_CAKE_RTT, opts->rtt_us);
+
+        if (opts->memlimit_bytes)
+            nl_put_u32(buf, pos, TCA_CAKE_MEMORY, opts->memlimit_bytes);
     }
 
     nl_nest_end(buf, pos, o);
@@ -557,6 +572,7 @@ static int tc__cake_qdisc_op(tc_nl_ctx_t *ctx,
                               unsigned int ifindex, uint32_t parent,
                               uint64_t rate_Bps,
                               const cake_qdisc_opts_t *opts,
+                              const char *kind,
                               uint16_t nl_flags)
 {
     char buf[NL_BUF_SIZE];
@@ -575,11 +591,43 @@ static int tc__cake_qdisc_op(tc_nl_ctx_t *ctx,
     tc->tcm_parent  = parent;
     pos += (int)NLMSG_ALIGN(sizeof(*tc));
 
-    /* Select qdisc kind: always plain "cake" */
-    nl_put_str(buf, &pos, TCA_KIND, "cake");
+    nl_put_str(buf, &pos, TCA_KIND, kind ? kind : "cake");
     tc__cake_fill_opts(buf, &pos, rate_Bps, opts);
 
     return nl_transact(ctx, buf, pos);
+}
+
+/*
+ * tc__cake_create – create a root CAKE qdisc, optionally trying cake_mq
+ * first and falling back to plain cake when the kernel rejects the kind.
+ */
+static int tc__cake_create(tc_nl_ctx_t *ctx, unsigned int ifindex,
+                           uint64_t rate_Bps,
+                           const cake_qdisc_opts_t *opts,
+                           int allow_mq, int *used_mq)
+{
+    int ret;
+
+    if (used_mq)
+        *used_mq = 0;
+
+    if (allow_mq && opts && opts->try_cake_mq) {
+        ret = tc__cake_qdisc_op(ctx, ifindex, TC_H_ROOT, rate_Bps, opts,
+                                "cake_mq", NLM_F_CREATE | NLM_F_EXCL);
+        if (ret == 0) {
+            if (used_mq)
+                *used_mq = 1;
+            return 0;
+        }
+        if (ret != -ENOENT && ret != -EOPNOTSUPP && ret != -EINVAL)
+            return ret;
+        syslog(LOG_WARNING,
+               "tc_netlink: cake_mq unavailable on ifindex %u, falling back to cake: %s",
+               ifindex, tc_nl_last_error(ctx));
+    }
+
+    return tc__cake_qdisc_op(ctx, ifindex, TC_H_ROOT, rate_Bps, opts,
+                             "cake", NLM_F_CREATE | NLM_F_EXCL);
 }
 
 /*
@@ -1036,8 +1084,11 @@ int tc_cake_set_bandwidth(tc_nl_ctx_t *ctx,
     /* kbps → bytes/sec: kbps * 1000 / 8 = kbps * 125 */
     uint64_t rate_Bps = (uint64_t)rate_kbps * 125ULL;
 
+    const char *kind = tc__lookup_mq(ctx, ifindex) ? "cake_mq" : "cake";
+
     /* Modify existing root CAKE qdisc in-place (no NLM_F_CREATE). */
-    int ret = tc__cake_qdisc_op(ctx, ifindex, TC_H_ROOT, rate_Bps, NULL, 0);
+    int ret = tc__cake_qdisc_op(ctx, ifindex, TC_H_ROOT, rate_Bps, NULL,
+                                kind, 0);
     if (ret == 0)
         return 0;
 
@@ -1048,7 +1099,7 @@ int tc_cake_set_bandwidth(tc_nl_ctx_t *ctx,
     if (errno == ENOENT) {
         const cake_qdisc_opts_t *saved = tc__lookup_opts(ctx, ifindex);
         ret = tc__cake_qdisc_op(ctx, ifindex, TC_H_ROOT, rate_Bps, saved,
-                                NLM_F_CREATE | NLM_F_EXCL);
+                                kind, NLM_F_CREATE | NLM_F_EXCL);
         if (ret == 0)
             return 0;
     }
@@ -1133,12 +1184,11 @@ int tc_dl_setup(tc_nl_ctx_t            *ctx,
 
     /* ── 3. Fresh CAKE root qdisc on IFB ─────────────────────── */
     tc__qdisc_del(ctx, ifb_idx, TC_H_ROOT, 0);
-    ret = tc__cake_qdisc_op(ctx, ifb_idx, TC_H_ROOT, rate_Bps, opts_dl,
-                            NLM_F_CREATE | NLM_F_EXCL);
+    int used_mq = 0;
+    ret = tc__cake_create(ctx, ifb_idx, rate_Bps, opts_dl, 0, &used_mq);
     if (ret == -EEXIST) {
         tc__qdisc_del(ctx, ifb_idx, TC_H_ROOT, 0);
-        ret = tc__cake_qdisc_op(ctx, ifb_idx, TC_H_ROOT, rate_Bps, opts_dl,
-                                NLM_F_CREATE | NLM_F_EXCL);
+        ret = tc__cake_create(ctx, ifb_idx, rate_Bps, opts_dl, 0, &used_mq);
     }
     if (ret < 0) {
         if (ret == -ENOENT && strstr(tc_nl_last_error(ctx), "nknown"))
@@ -1147,7 +1197,7 @@ int tc_dl_setup(tc_nl_ctx_t            *ctx,
                ifb_if, tc_nl_last_error(ctx));
         goto fail;
     }
-    tc__cache_opts(ctx, ifb_idx, opts_dl);
+    tc__cache_opts(ctx, ifb_idx, opts_dl, used_mq);
 
     /* ── 4. Fresh ingress qdisc on WAN + redirect filter ─────── */
     tc__ingress_del(ctx, wan_idx);
@@ -1252,12 +1302,12 @@ int tc_ul_setup(tc_nl_ctx_t            *ctx,
      */
     tc__qdisc_del(ctx, wan_idx, TC_H_ROOT, 0);  /* silently ignores ENOENT */
 
-    int ret = tc__cake_qdisc_op(ctx, wan_idx, TC_H_ROOT, rate_Bps, opts_ul,
-                                NLM_F_CREATE | NLM_F_EXCL);
+    int used_mq = 0;
+    int ret = tc__cake_create(ctx, wan_idx, rate_Bps, opts_ul, 1, &used_mq);
     if (ret == -EEXIST) {
         tc__qdisc_del(ctx, wan_idx, TC_H_ROOT, 0);
-        ret = tc__cake_qdisc_op(ctx, wan_idx, TC_H_ROOT, rate_Bps, opts_ul,
-                                NLM_F_CREATE | NLM_F_EXCL);
+        used_mq = 0;
+        ret = tc__cake_create(ctx, wan_idx, rate_Bps, opts_ul, 1, &used_mq);
     }
 
     if (ret < 0) {
@@ -1270,7 +1320,7 @@ int tc_ul_setup(tc_nl_ctx_t            *ctx,
 
     /* Cache the UL opts so tc_cake_set_bandwidth fallback can use them */
     if (opts_ul)
-        tc__cache_opts(ctx, wan_idx, opts_ul);
+        tc__cache_opts(ctx, wan_idx, opts_ul, used_mq);
 
     syslog(LOG_INFO, "tc_ul_setup: UL path ready (%s @ %u kbps)",
            wan_if, rate_kbps);
@@ -1493,8 +1543,8 @@ static int tc__parse_qdisc_msg(const struct nlmsghdr *nlh,
         a = (const struct nlattr *)((const char *)a + NLA_ALIGN(a->nla_len));
     }
 
-    /* Exact match: plain cake only (no cake_mq / cake-mq stats exist). */
-    if (strcmp(kind, "cake") != 0 || !stats2)
+    /* Accept both plain cake and multiqueue cake_mq (same stats layout). */
+    if ((strcmp(kind, "cake") != 0 && strcmp(kind, "cake_mq") != 0) || !stats2)
         return 0;
 
     int rem2 = stats2->nla_len - NLA_HDRLEN;

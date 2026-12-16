@@ -646,6 +646,8 @@ static cake_qdisc_opts_t make_dl_opts(const cake_config_t *c)
     o.atm        = (uint32_t)c->cake_atm;
     o.rtt_us     = c->cake_rtt_us;
     o.split_gso  = (uint32_t)c->cake_split_gso;
+    o.memlimit_bytes = c->cake_memlimit_bytes;
+    o.try_cake_mq = 0;                /* cake_mq is egress/root only */
     return o;
 }
 
@@ -670,6 +672,8 @@ static cake_qdisc_opts_t make_ul_opts(const cake_config_t *c)
     o.atm        = (uint32_t)c->cake_atm;
     o.rtt_us     = c->cake_rtt_us;
     o.split_gso  = (uint32_t)c->cake_split_gso;
+    o.memlimit_bytes = c->cake_memlimit_bytes;
+    o.try_cake_mq = (uint32_t)c->cake_mq;
     return o;
 }
 

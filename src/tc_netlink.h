@@ -123,6 +123,13 @@ typedef struct {
 
     /* split_gso – split GSO super-packets before scheduling (recommended). */
     uint32_t split_gso;
+
+    /* memlimit_bytes – CAKE memory limit in bytes (0 = CAKE default). */
+    uint32_t memlimit_bytes;
+
+    /* try_cake_mq – try "cake_mq" first, falling back to plain "cake".
+     * Used on the upload/egress root qdisc only. */
+    uint32_t try_cake_mq;
 } cake_qdisc_opts_t;
 
 /* ── Opaque handle ──────────────────────────────────────────── */
