@@ -46,4 +46,4 @@ test: test_config test_rate_monitor test_control test_ubus_status test_tc_stats 
 	./test_records
 
 clean:
-	rm -f test_config test_rate_monitor test_control test_ubus_status test_tc_stats test_instance_lock
+	rm -f test_config test_rate_monitor test_control test_ubus_status test_tc_stats test_instance_lock test_records

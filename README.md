@@ -77,6 +77,14 @@ make package/antilag/compile V=s
 
 ---
 
+## Diagnostic records
+
+Set `option log_records '1'` in a dynamic instance to emit structured records
+to syslog: `DATA` (per ping reply, per direction), `SHAPER` (rate changes),
+`LOAD` (load class transitions), `REFLECTOR` (replacement/unavailable events)
+and `SUMMARY` (every 5 seconds). Records are opt-in because `DATA` is emitted
+for every ping reply; file logging and rotation are not included.
+
 ## Configuration
 
 The recommended way to configure antilag is through the LuCI web interface at **Services → Antilag**. Clicking Save & Apply will automatically reload the daemon.
