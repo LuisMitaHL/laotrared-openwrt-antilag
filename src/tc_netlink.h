@@ -192,6 +192,8 @@ typedef struct {
 typedef struct {
     char     kind[16];           /* qdisc kind, "cake" */
     int      tin_cnt;            /* number of populated tins (0..8) */
+    uint64_t sent_bytes;         /* TCA_STATS_BASIC cumulative bytes */
+    uint32_t sent_packets;       /* TCA_STATS_BASIC cumulative packets */
     uint64_t capacity_bps;      /* CAKE capacity estimate */
     uint32_t memory_limit;      /* bytes */
     uint32_t memory_used;       /* bytes */

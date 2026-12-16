@@ -1639,9 +1639,29 @@ static int tc__parse_qdisc_msg(const struct nlmsghdr *nlh,
 
     while (rem2 >= (int)sizeof(*s) &&
            s->nla_len >= NLA_HDRLEN && s->nla_len <= rem2) {
-        if (nla_stripped_type(s) == TCA_STATS_APP) {
+        uint16_t stype = nla_stripped_type(s);
+        if (stype == TCA_STATS_BASIC) {
+            /* struct gnet_stats_basic { __u64 bytes; __u32 packets; } */
+            uint16_t plen = (uint16_t)(s->nla_len - NLA_HDRLEN);
+            if (plen >= sizeof(uint64_t)) {
+                memcpy(&out->sent_bytes, (const char *)s + NLA_HDRLEN,
+                       sizeof(out->sent_bytes));
+            }
+            if (plen >= sizeof(uint64_t) + sizeof(uint32_t)) {
+                memcpy(&out->sent_packets,
+                       (const char *)s + NLA_HDRLEN + sizeof(uint64_t),
+                       sizeof(out->sent_packets));
+            }
+        } else if (stype == TCA_STATS_APP) {
             snprintf(out->kind, sizeof(out->kind), "%s", kind);
             tc__parse_cake_app(s, out);
+            if (out->sent_bytes == 0) {
+                /* Older kernels may omit TCA_STATS_BASIC; fall back to tin totals. */
+                for (int i = 0; i < out->tin_cnt; i++) {
+                    out->sent_bytes += out->tins[i].sent_bytes;
+                    out->sent_packets += out->tins[i].sent_packets;
+                }
+            }
             return 1;
         }
         rem2 -= (int)NLA_ALIGN(s->nla_len);
