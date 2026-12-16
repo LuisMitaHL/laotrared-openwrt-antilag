@@ -921,34 +921,72 @@ return view.extend({
         o.datatype = 'float'; o.default = '10.0';
 
         /*
-         * Inject the Start/Stop/Restart buttons and the live status
-         * (same per-instance blocks as the Overview widget) above the
-         * instances grid.
+         * Page layout:
+         *   Service Control toolbar
+         *   Tabs: Status | Reflectors | History | Configuration
+         *
+         * Live data is split into dedicated tabs so large tables and the
+         * history charts do not crowd each other or the configuration grid.
+         * The Overview widget keeps using antilagStatus' combined view.
          */
         return m.render().then(function(formNode) {
-            var bar = E('div', { 'class': 'cbi-section' }, [
-                E('h3', {}, _('Service Control')),
-                E('div', { 'class': 'cbi-value' }, [
-                    E('div', { 'class': 'cbi-value-title' }, ''),
-                    E('div', {
-                        'class': 'cbi-value-field',
-                        'style': 'display:flex; gap:0.5em'
-                    }, [
-                        makeServiceButton(_('Start'),   'apply',  'start'),
-                        makeServiceButton(_('Stop'),    'reset',  'stop'),
-                        makeServiceButton(_('Restart'), 'reload', 'restart'),
-                        makeValidateButton()
-                    ])
-                ])
+            var bar = E('div', {
+                'class': 'cbi-section',
+                'style': 'display:flex;align-items:center;gap:0.5em;flex-wrap:wrap'
+            }, [
+                E('h3', { 'style': 'margin:0 0.35em 0 0;padding:0' }, _('Service Control')),
+                makeServiceButton(_('Start'),   'apply',  'start'),
+                makeServiceButton(_('Stop'),    'reset',  'stop'),
+                makeServiceButton(_('Restart'), 'reload', 'restart'),
+                makeValidateButton()
             ]);
 
-            var statusInner = E('div', {});
-            var status = E('div', { 'class': 'cbi-section' }, [
-                E('h3', {}, _('Live Status')),
-                antilagStatus.render(statusInner, { tinToggle: true })
-            ]);
+            var loading = function() {
+                return E('div', { 'class': 'cbi-section' },
+                    E('p', {}, _('Loading…')));
+            };
 
-            return E('div', {}, [ bar, status, formNode ]);
+            var statusPane = E('div', {
+                'class': 'cbi-section',
+                'data-tab': 'status',
+                'data-tab-title': _('Status')
+            });
+
+            var reflectorsPane = E('div', {
+                'class': 'cbi-section',
+                'data-tab': 'reflectors',
+                'data-tab-title': _('Reflectors')
+            }, [ loading() ]);
+
+            var historyPane = E('div', {
+                'class': 'cbi-section',
+                'data-tab': 'history',
+                'data-tab-title': _('History')
+            }, [ loading() ]);
+
+            var configPane = E('div', {
+                'class': 'cbi-section',
+                'data-tab': 'configuration',
+                'data-tab-title': _('Configuration')
+            }, [ formNode ]);
+
+            antilagStatus.render(statusPane, {
+                tinToggle: true,
+                panes: {
+                    reflectors: reflectorsPane,
+                    history: historyPane
+                }
+            });
+
+            var tabs = E('div', {}, [
+                statusPane,
+                reflectorsPane,
+                historyPane,
+                configPane
+            ]);
+            ui.tabs.initTabGroup(tabs.childNodes);
+
+            return E('div', {}, [ bar, tabs ]);
         });
     }
 });
