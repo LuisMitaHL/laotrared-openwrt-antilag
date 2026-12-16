@@ -105,6 +105,10 @@ static void test_invalid_rejected(void)
     uci_test_reset();
     uci_test_set_missing_section(1);
     CHECK(config_load("missing", &c) == -1);
+
+    uci_test_reset();
+    uci_test_set_string("mode", "statik");
+    CHECK(config_load("wan", &c) == -1);
 }
 
 static void test_reflectors_uci_string(void)

@@ -668,6 +668,7 @@ int config_load(const char *section_name, cake_config_t *cfg)
     struct uci_package *pkg;
     struct uci_section *sec;
     const char *v;
+    int invalid_mode = 0;
 
     config_set_defaults(cfg);
     rng_seed();
@@ -676,12 +677,15 @@ int config_load(const char *section_name, cake_config_t *cfg)
     if (!ctx) return -1;
 
     if (uci_load(ctx, "antilag", &pkg) != UCI_OK) {
+        syslog(LOG_ERR, "config: cannot load UCI package 'antilag'");
         uci_free_context(ctx);
         return -1;
     }
 
     sec = uci_lookup_section(ctx, pkg, section_name);
     if (!sec) {
+        syslog(LOG_ERR, "config: UCI section 'antilag.%s' not found",
+               section_name);
         uci_unload(ctx, pkg);
         uci_free_context(ctx);
         return -1;
@@ -698,8 +702,17 @@ int config_load(const char *section_name, cake_config_t *cfg)
      * of silently becoming static.
      */
     v = uci_get(ctx, sec, "mode");
-    if (v)
-        cfg->mode = (strcmp(v, "static") == 0) ? MODE_STATIC : MODE_DYNAMIC;
+    if (v) {
+        if (strcmp(v, "static") == 0)
+            cfg->mode = MODE_STATIC;
+        else if (strcmp(v, "dynamic") == 0)
+            cfg->mode = MODE_DYNAMIC;
+        else {
+            log_bad_value("mode", v);
+            cfg->mode = MODE_DYNAMIC;
+            invalid_mode = 1;
+        }
+    }
 
     UCI_STR(dl_if,                      "dl_if");
     UCI_STR(ul_if,                      "ul_if");
@@ -937,5 +950,7 @@ int config_load(const char *section_name, cake_config_t *cfg)
     if (cfg->reflectors_file[0])
         load_reflectors_file(cfg);
 
+    if (invalid_mode)
+        return -1;
     return config_validate(cfg);
 }

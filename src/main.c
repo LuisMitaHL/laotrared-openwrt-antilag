@@ -2973,12 +2973,28 @@ static int daemon_run(const char *section)
 /* ────────────────────────────────────────────────────────────── */
 /*  main – subcommand dispatch                                    */
 /*                                                                */
-/*    antilag run   <section>   run the adaptive daemon           */
-/*    antilag apply <section>   one-shot install of a static      */
-/*                              instance (init + iface hotplug)   */
-/*    antilag stop  <section>   tear down an instance's qdiscs    */
-/*    antilag <section>         legacy alias for `run`            */
+/*    antilag run      <section> run the adaptive daemon          */
+/*    antilag apply    <section> one-shot install of a static     */
+/*                               instance (init + iface hotplug)  */
+/*    antilag stop     <section> tear down an instance's qdiscs   */
+/*    antilag validate <section> validate UCI config without      */
+/*                               touching the running instance    */
+/*    antilag <section>          legacy alias for `run`           */
 /* ────────────────────────────────────────────────────────────── */
+static int validate_instance(const char *section)
+{
+    cake_config_t cfg;
+
+    if (config_load(section, &cfg) < 0) {
+        fprintf(stderr, "antilag: config section '%s' is invalid\n", section);
+        return 1;
+    }
+    printf("antilag: config section '%s' is valid (%s, %s)\n", section,
+           cfg.mode == MODE_STATIC ? "static" : "dynamic",
+           cfg.enabled ? "enabled" : "disabled");
+    return 0;
+}
+
 int main(int argc, char *argv[])
 {
     const char *action  = "run";
@@ -2988,9 +3004,10 @@ int main(int argc, char *argv[])
     openlog("antilag", LOG_PID | LOG_NDELAY, LOG_DAEMON);
 
     if (argc > 1 &&
-        (strcmp(argv[1], "run")   == 0 ||
-         strcmp(argv[1], "apply") == 0 ||
-         strcmp(argv[1], "stop")  == 0)) {
+        (strcmp(argv[1], "run")      == 0 ||
+         strcmp(argv[1], "apply")    == 0 ||
+         strcmp(argv[1], "stop")     == 0 ||
+         strcmp(argv[1], "validate") == 0)) {
         action = argv[1];
         if (argc > 2 && argv[2][0])
             section = argv[2];
@@ -3002,6 +3019,8 @@ int main(int argc, char *argv[])
         rc = static_apply(section);
     else if (strcmp(action, "stop") == 0)
         rc = instance_stop(section);
+    else if (strcmp(action, "validate") == 0)
+        rc = validate_instance(section);
     else
         rc = daemon_run(section);
 
