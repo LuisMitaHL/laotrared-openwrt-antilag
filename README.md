@@ -85,6 +85,30 @@ to syslog: `DATA` (per ping reply, per direction), `SHAPER` (rate changes),
 and `SUMMARY` (every 5 seconds). Records are opt-in because `DATA` is emitted
 for every ping reply; file logging and rotation are not included.
 
+Set `option log_census '1'` for a lower-volume diagnostic census (independent
+of `log_records`; no shaping behavior changes):
+
+- `META` — once at startup: version, kernel, interfaces, configured base/max
+  rates, ping type/DSCP, reflector counts, CAKE options, and whether the
+  aggregate TCP census is available (`tcp_census=1`).
+- `CENSUS` — every 5 seconds: daemon state, shaper/achieved rates, OWD
+  baselines and deltas, load classes, reflector counts, CAKE capacity/memory,
+  per-direction tin totals (backlog, dropped/ECN packets, worst-tin average
+  delay), and aggregate TCP socket census (`tcp_sockets`, RTT p50/p90,
+  average RTT variance, retransmits, unacked/notsent, rqueue/wqueue bytes).
+  The TCP census uses `NETLINK_SOCK_DIAG` read-only and keeps only aggregate
+  numbers — no addresses, ports, payloads, or per-flow records. If sock_diag
+  is unavailable, `tcp_ok=0` and the TCP fields are zero.
+
+Example capture from a router (host-side, no daemon file writer):
+
+```sh
+ssh root@192.168.1.1 'logread -f -e antilag' | tee antilag.log
+```
+
+Enable `log_census` temporarily for the capture, then disable it. File
+logging and rotation are not included.
+
 ## Configuration
 
 The recommended way to configure antilag is through the LuCI web interface at **Services → Antilag**. Clicking Save & Apply will automatically reload the daemon.

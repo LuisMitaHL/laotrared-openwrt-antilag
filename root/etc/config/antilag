@@ -128,6 +128,14 @@ config antilag 'wan'
     #   0 = off (default), 1 = enabled (DATA is emitted per ping reply)
     option log_records                        '0'
 
+    # log_census: emit opt-in diagnostic census records to syslog:
+    #   META   – once at startup (version, kernel, interfaces, config, CAKE,
+    #            TCP census availability)
+    #   CENSUS – every 5 s (state, rates, OWD, load, CAKE tin totals,
+    #            aggregate TCP socket census; no addresses/ports)
+    #   0 = off (default), 1 = enabled
+    option log_census                         '0'
+
     # ── Pinger mode ─────────────────────────────────────────
     # ping_type: ICMP packet type used for OWD measurement.
     #

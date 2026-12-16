@@ -720,6 +720,14 @@ return view.extend({
               'debugging session, then disable. Off by default.'));
         o.default = '0';
 
+        o = moptDyn('advanced', form.Flag, 'log_census',
+            _('Log 5s Diagnostic Census'),
+            _('Emit a META record once at startup and a CENSUS record every ' +
+              '5 seconds to syslog: shaper/achieved rates, OWD, load, CAKE ' +
+              'tin totals and aggregate TCP socket statistics (no addresses ' +
+              'or ports). Off by default; intended for analysis captures.'));
+        o.default = '0';
+
         o = moptDyn('advanced', form.Value, 'stall_detection_thr',
             _('Stall Detection Threshold (missed pings)'),
             _('Number of missed ping rounds (per-reflector intervals) without any ' +
