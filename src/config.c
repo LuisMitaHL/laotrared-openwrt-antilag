@@ -329,8 +329,8 @@ void config_set_defaults(cake_config_t *cfg)
     cfg->reflector_misbehaving_detection_thr    = 3;
     cfg->reflector_replacement_interval_us      = 3600LL * 1000000LL; /* 1 hr  */
     cfg->reflector_comparison_interval_us       =   60LL * 1000000LL; /* 1 min */
-    cfg->reflector_sum_owd_baselines_delta_thr_us = 20000;  /* 20 ms */
-    cfg->reflector_owd_delta_ewma_delta_thr_us    = 10000;  /* 10 ms */
+    cfg->reflector_sum_owd_baselines_delta_thr_us = 50000;  /* 50 ms */
+    cfg->reflector_owd_delta_ewma_delta_thr_us    = 20000;  /* 20 ms */
     cfg->retain_reflector_stats                   = 1;
 
     /* Stall */

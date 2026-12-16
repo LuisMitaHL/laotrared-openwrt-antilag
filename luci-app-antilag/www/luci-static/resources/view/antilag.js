@@ -912,13 +912,13 @@ return view.extend({
 
         o = moptDyn('health', form.Value, 'reflector_sum_owd_baselines_delta_thr_ms',
             _('OWD Baselines Sum Delta Threshold (ms)'),
-            _('Replace a reflector if its OWD baseline sum exceeds a spare\'s by more than this.'));
-        o.datatype = 'float'; o.default = '20.0';
+            _('Replace a reflector if its OWD baseline sum exceeds the best known spare\'s by more than this.'));
+        o.datatype = 'float'; o.default = '50.0';
 
         o = moptDyn('health', form.Value, 'reflector_owd_delta_ewma_delta_thr_ms',
             _('OWD EWMA Delta Threshold (ms)'),
-            _('Replacement threshold based on the OWD-delta EWMA.'));
-        o.datatype = 'float'; o.default = '10.0';
+            _('Replace a reflector if its OWD-delta EWMA sum exceeds the best known spare\'s by more than this.'));
+        o.datatype = 'float'; o.default = '20.0';
 
         /*
          * Page layout:

@@ -57,6 +57,8 @@ static void test_defaults(void)
     CHECK(c.cake_dl_flow_mode == 7);
     CHECK(c.cake_ul_flow_mode == 7);
     CHECK(c.retain_reflector_stats == 1);
+    CHECK(c.reflector_sum_owd_baselines_delta_thr_us == 50000);
+    CHECK(c.reflector_owd_delta_ewma_delta_thr_us == 20000);
     CHECK(c.log_records == 0);
     CHECK(c.log_census == 0);
     assert_unique_valid_reflectors(&c);
