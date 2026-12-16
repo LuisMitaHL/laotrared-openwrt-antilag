@@ -603,7 +603,8 @@ function buildTinTable(title, qd) {
         header.push(E('div', { 'style': 'color:var(--text-color-medium,#555);margin-bottom:0.4em' }, meta.join(' · ')));
 
     return E('div', { 'class': 'cbi-section', 'style': 'margin-top:0.5em' },
-        header.concat([ E('table', { 'class': 'table' }, rows) ]));
+        header.concat([ E('div', { 'style': 'overflow-x:auto' },
+            E('table', { 'class': 'table', 'style': 'min-width:620px' }, rows)) ]));
 }
 
 function fmtUsSigned(us) {
@@ -618,7 +619,7 @@ function fmtUsSigned(us) {
  * buildReflectorTable – reflector health diagnostics shared by the
  * ubus and JSON status formats.
  */
-function buildReflectorTable(st) {
+function buildReflectorTable(st, showTitle) {
     var rows = [
         E('tr', { 'class': 'tr table-titles' }, [
             E('th', { 'class': 'th' }, _('Reflector')),
@@ -672,11 +673,13 @@ function buildReflectorTable(st) {
     else
         summary += ' · ' + _('No reflector response yet');
 
-    return E('div', { 'class': 'cbi-section', 'style': 'margin-top:0.5em' }, [
-        E('h3', {}, _('Reflector health')),
-        E('div', { 'style': 'color:var(--text-color-medium,#555);margin-bottom:0.4em' }, summary),
-        E('table', { 'class': 'table' }, rows)
-    ]);
+    var children = [];
+    if (showTitle !== false)
+        children.push(E('h3', {}, _('Reflector health')));
+    children.push(E('div', { 'style': 'color:var(--text-color-medium,#555);margin-bottom:0.4em' }, summary));
+    children.push(E('div', { 'style': 'overflow-x:auto' },
+        E('table', { 'class': 'table', 'style': 'min-width:620px' }, rows)));
+    return E('div', { 'class': 'cbi-section', 'style': 'margin-top:0.5em' }, children);
 }
 
 function buildSimpleTable(text, color) {
@@ -826,49 +829,44 @@ function fetchInstance(sid) {
     });
 }
 
-function buildInstanceBlock(inst, withTins) {
+function buildInstanceParts(inst, withTins) {
     var st = inst.status || null;
     if (!st) {
         try { if (inst.raw) st = JSON.parse(inst.raw); } catch (e) {}
     }
 
-    var wrap = E('div', { 'class': 'cbi-section', 'style': 'margin-bottom:1em' },
-        [ E('h3', {}, _('Antilag') + ' – ' + inst.sid) ]);
+    var parts = { main: [], tins: [], reflectors: [], history: [] };
 
     if (inst.exists && st && st.state) {
-        var parts = [];
-
         if (st.mode === 'static') {
-            parts.push(buildStaticTable(st));
-            for (var s = 0; s < parts.length; s++)
-                wrap.appendChild(parts[s]);
-            return wrap;
+            parts.main.push(buildStaticTable(st));
+            return parts;
         }
 
         recordHistory(inst.sid, st);
 
         var warnings = buildWarnings(st, inst.sid);
         if (warnings)
-            parts.push(warnings);
+            parts.main.push(warnings);
 
-        parts.push(buildStatsTable(st));
+        parts.main.push(buildStatsTable(st));
 
         if (st.ping_type || st.ping_dscp !== undefined) {
             var probe = st.ping_type === 'timestamp'
                 ? _('ICMP Timestamp (type 13)') : _('ICMP Echo (type 8)');
             if (st.ping_dscp > 0)
                 probe += ' · DSCP ' + st.ping_dscp;
-            parts.push(E('div', {
+            parts.main.push(E('div', {
                 'style': 'color:var(--text-color-medium,#555);margin:0.25em 0'
             }, _('Measurement probes') + ': ' + probe));
         }
 
         if (st.reflectors && st.reflectors.length)
-            parts.push(buildReflectorTable(st));
+            parts.reflectors.push(buildReflectorTable(st, false));
 
         var charts = buildCharts(inst.sid);
         if (charts)
-            parts.push(charts);
+            parts.history.push(charts);
 
         /*
          * The per-tin CAKE tables are opt-in: they dominate the status
@@ -878,36 +876,46 @@ function buildInstanceBlock(inst, withTins) {
         if (withTins) {
             var tinsAdded = false;
             if (st.cake_dl && st.cake_dl.tin_cnt) {
-                parts.push(buildTinTable(_('Download') + ' (' + (st.dl_if || '') + ')', st.cake_dl));
+                parts.tins.push(buildTinTable(_('Download') + ' (' + (st.dl_if || '') + ')', st.cake_dl));
                 tinsAdded = true;
             }
             if (st.cake_ul && st.cake_ul.tin_cnt) {
-                parts.push(buildTinTable(_('Upload') + ' (' + (st.ul_if || '') + ')', st.cake_ul));
+                parts.tins.push(buildTinTable(_('Upload') + ' (' + (st.ul_if || '') + ')', st.cake_ul));
                 tinsAdded = true;
             }
 
             if (!tinsAdded)
-                parts.push(E('div', {
+                parts.tins.push(E('div', {
                     'style': 'color:var(--text-color-medium,#555);margin-top:0.5em'
                 }, _('CAKE per-tin statistics unavailable (qdisc not up).')));
         }
 
-        for (var i = 0; i < parts.length; i++)
-            wrap.appendChild(parts[i]);
+        return parts;
     }
-    else if (inst.exists && inst.raw)
-        wrap.appendChild(buildSimpleTable(_('Running – status parse error'), 'var(--error-color-medium,#c00)'));
+
+    if (inst.exists && inst.raw)
+        parts.main.push(buildSimpleTable(_('Running – status parse error'), 'var(--error-color-medium,#c00)'));
     else if (inst.exists)
-        wrap.appendChild(buildSimpleTable(_('Running – status unreadable'), 'var(--error-color-medium,#c00)'));
+        parts.main.push(buildSimpleTable(_('Running – status unreadable'), 'var(--error-color-medium,#c00)'));
     else if (instanceEnabled(inst.sid))
-        wrap.appendChild(buildSimpleTable(
+        parts.main.push(buildSimpleTable(
             uci.get('antilag', inst.sid, 'mode') === 'static'
                 ? _('Enabled – not applied (waiting for interface)')
                 : _('Enabled – not running'),
             'var(--warn-color-medium,#c07700)'));
     else
-        wrap.appendChild(buildSimpleTable(_('Disabled'), 'var(--text-color-low,#888)'));
+        parts.main.push(buildSimpleTable(_('Disabled'), 'var(--text-color-low,#888)'));
 
+    return parts;
+}
+
+function buildInstanceBlock(inst, withTins) {
+    var parts = buildInstanceParts(inst, withTins);
+    var wrap = E('div', { 'class': 'cbi-section', 'style': 'margin-bottom:1em' },
+        [ E('h3', {}, _('Antilag') + ' – ' + inst.sid) ]);
+    var all = parts.main.concat(parts.reflectors, parts.history, parts.tins);
+    for (var i = 0; i < all.length; i++)
+        wrap.appendChild(all[i]);
     return wrap;
 }
 
@@ -915,7 +923,26 @@ function buildInstanceBlock(inst, withTins) {
 
 var POLL_MS = 3000;
 
-function startPoller(container, allowTins) {
+function clearNode(node) {
+    while (node.firstChild)
+        node.removeChild(node.firstChild);
+}
+
+function buildInstancePane(inst, nodes) {
+    if (!nodes.length)
+        return null;
+    var wrap = E('div', { 'class': 'cbi-section', 'style': 'margin-bottom:1em' },
+        [ E('h3', {}, _('Antilag') + ' – ' + inst.sid) ]);
+    for (var i = 0; i < nodes.length; i++)
+        wrap.appendChild(nodes[i]);
+    return wrap;
+}
+
+function emptyTabSection(text) {
+    return E('div', { 'class': 'cbi-section' }, E('p', {}, text));
+}
+
+function startPoller(container, allowTins, panes) {
     function poll() {
         uci.load('antilag').then(function() {
             var sections = uci.sections('antilag', 'antilag');
@@ -924,17 +951,57 @@ function startPoller(container, allowTins) {
                 sids.push(sections[i]['.name']);
 
             return Promise.all(sids.map(fetchInstance)).then(function(results) {
-                while (container.firstChild)
-                    container.removeChild(container.firstChild);
-
-                if (!results.length)
-                    container.appendChild(E('div', { 'class': 'cbi-section' },
-                        E('p', {}, _('No antilag instances configured.'))));
-
                 var withTins = allowTins && showCakeTins();
+
+                clearNode(container);
+                if (panes) {
+                    clearNode(panes.reflectors);
+                    clearNode(panes.history);
+                }
+
+                if (!results.length) {
+                    container.appendChild(emptyTabSection(_('No antilag instances configured.')));
+                    if (panes) {
+                        panes.reflectors.appendChild(emptyTabSection(_('No antilag instances configured.')));
+                        panes.history.appendChild(emptyTabSection(_('No antilag instances configured.')));
+                    }
+                    return;
+                }
+
+                if (!panes) {
+                    results.forEach(function(inst) {
+                        container.appendChild(buildInstanceBlock(inst, withTins));
+                    });
+                    return;
+                }
+
+                var hasReflectors = false;
+                var hasHistory = false;
+
                 results.forEach(function(inst) {
-                    container.appendChild(buildInstanceBlock(inst, withTins));
+                    var parts = buildInstanceParts(inst, withTins);
+
+                    var mainNode = buildInstancePane(inst, parts.main.concat(parts.tins));
+                    if (mainNode)
+                        container.appendChild(mainNode);
+
+                    if (parts.reflectors.length) {
+                        panes.reflectors.appendChild(buildInstancePane(inst, parts.reflectors));
+                        hasReflectors = true;
+                    }
+
+                    if (parts.history.length) {
+                        panes.history.appendChild(buildInstancePane(inst, parts.history));
+                        hasHistory = true;
+                    }
                 });
+
+                if (!hasReflectors)
+                    panes.reflectors.appendChild(emptyTabSection(
+                        _('No reflector diagnostics available for any instance.')));
+                if (!hasHistory)
+                    panes.history.appendChild(emptyTabSection(
+                        _('No live history available for any instance.')));
             });
         });
     }
@@ -998,7 +1065,7 @@ return baseclass.extend({
             container.appendChild(content);
         }
 
-        poller = startPoller(content, !!options.tinToggle);
+        poller = startPoller(content, !!options.tinToggle, options.panes || null);
 
         var observer = new MutationObserver(function(mutations) {
             mutations.forEach(function(m) {

@@ -61,6 +61,7 @@ var sandbox = {
 
 var exposed = vm.runInNewContext(
     src + '\n;({ recordHistory: recordHistory, buildCharts: buildCharts, ' +
+    'buildInstanceParts: buildInstanceParts, buildReflectorTable: buildReflectorTable, ' +
     'historyFromDaemon: historyFromDaemon, history: history });',
     sandbox, { filename: srcPath });
 
@@ -122,5 +123,30 @@ assert.deepStrictEqual(Array.from(lh.owdUl), [-0.8]);
 assert.deepStrictEqual(Array.from(lh.baseDl), [11]);
 assert.deepStrictEqual(Array.from(lh.loadDl), [3]);
 assert.deepStrictEqual(Array.from(lh.loadUl), [0]);
+
+/* The page tabs split instance data into independent buckets: main
+ * (warnings/stats/probe), reflectors and history.  Reflector tables
+ * inside a dedicated tab must not repeat the section heading. */
+var tabSt = sample(3000, 20, 12345);
+tabSt.state = 'running';
+tabSt.mode = 'dynamic';
+tabSt.avg_owd_dl_ms10 = 20;
+tabSt.avg_owd_ul_ms10 = -20;
+tabSt.ping_type = 'timestamp';
+tabSt.ping_dscp = 46;
+tabSt.reflectors = [
+    { valid: 1, dl_baseline_us: 10000, ul_baseline_us: 20000,
+      replies: 5, missed: 0, responded: true, last_response_ms: 25,
+      dl_delta_ms10: 10, ul_delta_ms10: 10, offences: 0 }
+];
+tabSt.cake_dl = { kind: 'cake', tin_cnt: 1, tins: [] };
+tabSt.cake_ul = { kind: 'cake', tin_cnt: 1, tins: [] };
+var parts = exposed.buildInstanceParts({ sid: 'wan', exists: true, status: tabSt }, false);
+assert(parts.main.length >= 3);
+assert.strictEqual(parts.reflectors.length, 1);
+assert.strictEqual(parts.history.length, 1);
+assert.strictEqual(parts.reflectors[0].children[0].tag, 'div');
+var titled = exposed.buildReflectorTable(tabSt, true);
+assert.strictEqual(titled.children[0].tag, 'h3');
 
 console.log('test_status_charts: ok');
