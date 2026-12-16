@@ -17,6 +17,7 @@
  *   linux/net/sched/act_mirred.c
  */
 
+#define _GNU_SOURCE
 #include "tc_netlink.h"
 
 #include <stdio.h>
@@ -29,6 +30,7 @@
 
 #include <net/if.h>                   /* if_nametoindex, IFF_UP          */
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <arpa/inet.h>                /* htons                            */
 
 #include <linux/netlink.h>            /* NETLINK_ROUTE, nlmsghdr          */
@@ -39,6 +41,22 @@
 #include <linux/if_ether.h>           /* ETH_P_ALL                        */
 
 /* ── CAKE attribute guards ───────────────────────────────────────────── */
+
+#ifndef NETLINK_EXT_ACK
+#define NETLINK_EXT_ACK 11
+#endif
+#ifndef NETLINK_CAP_ACK
+#define NETLINK_CAP_ACK 10
+#endif
+#ifndef NLM_F_CAPPED
+#define NLM_F_CAPPED 0x100
+#endif
+#ifndef NLM_F_ACK_TLVS
+#define NLM_F_ACK_TLVS 0x200
+#endif
+#ifndef NLMSGERR_ATTR_MSG
+#define NLMSGERR_ATTR_MSG 1
+#endif
 
 #ifndef TCA_CAKE_BASE_RATE64
 #define TCA_CAKE_BASE_RATE64    2
@@ -101,6 +119,7 @@
 struct tc_nl_ctx {
     int      fd;
     uint32_t seq;
+    char     err[160];
 
     /* Per-interface opts cache (populated by tc_dl_setup / tc_ul_setup) */
     unsigned int      cached_ifindex[NL_CACHED_IFACES];
@@ -115,7 +134,7 @@ struct tc_nl_ctx {
  * Largest is the u32 mirred filter (~400 bytes incl. all nesting).
  */
 #define NL_BUF_SIZE   1024
-#define NL_RECV_SIZE   512
+#define NL_RECV_SIZE   4096
 
 /* ── Low-level nlattr helpers ────────────────────────────────────────── */
 
@@ -134,15 +153,22 @@ static inline uint16_t nla_stripped_type(const struct nlattr *a)
 static void nl_put_attr(char *buf, int *pos,
                         uint16_t type, const void *data, uint16_t dlen)
 {
+    if (*pos < 0)
+        return;
+    size_t total = NLA_ALIGN((size_t)NLA_HDRLEN + dlen);
+    if ((size_t)*pos + total > NL_BUF_SIZE) {
+        *pos = -1;
+        return;
+    }
     struct nlattr *nla = (struct nlattr *)(buf + *pos);
     nla->nla_type = type;
     nla->nla_len  = (uint16_t)(NLA_HDRLEN + dlen);
     if (dlen && data)
         memcpy((char *)nla + NLA_HDRLEN, data, dlen);
-    int pad = (int)NLA_ALIGN(nla->nla_len) - nla->nla_len;
+    size_t pad = total - nla->nla_len;
     if (pad > 0)
         memset((char *)nla + nla->nla_len, 0, pad);
-    *pos += (int)NLA_ALIGN(nla->nla_len);
+    *pos += (int)total;
 }
 
 static void nl_put_u32(char *buf, int *pos, uint16_t type, uint32_t val)
@@ -167,6 +193,10 @@ static void nl_put_str(char *buf, int *pos, uint16_t type, const char *s)
 
 static int nl_nest_start(char *buf, int *pos, uint16_t type)
 {
+    if (*pos < 0 || *pos + NLA_HDRLEN > NL_BUF_SIZE) {
+        *pos = -1;
+        return -1;
+    }
     int off = *pos;
     struct nlattr *nla = (struct nlattr *)(buf + off);
     nla->nla_type = type | NLA_F_NESTED;
@@ -177,11 +207,53 @@ static int nl_nest_start(char *buf, int *pos, uint16_t type)
 
 static void nl_nest_end(char *buf, int *pos, int nest_off)
 {
+    if (*pos < 0 || nest_off < 0 || nest_off > *pos)
+        return;
     struct nlattr *nla = (struct nlattr *)(buf + nest_off);
     nla->nla_len = (uint16_t)(*pos - nest_off);
 }
 
-/* ── Core transact helper ────────────────────────────────────────────── */
+/* ── Error reporting / core transact helper ──────────────────────────── */
+
+static void tc__set_err(tc_nl_ctx_t *ctx, int err, const char *ext)
+{
+    if (!ctx)
+        return;
+    if (ext && ext[0])
+        snprintf(ctx->err, sizeof(ctx->err), "%s (%s)", ext, strerror(err));
+    else
+        snprintf(ctx->err, sizeof(ctx->err), "%s", strerror(err));
+}
+
+const char *tc_nl_last_error(tc_nl_ctx_t *ctx)
+{
+    return (ctx && ctx->err[0]) ? ctx->err : "";
+}
+
+static void tc__parse_extack(tc_nl_ctx_t *ctx, const struct nlmsghdr *n, int err)
+{
+    const char *ext = NULL;
+    if ((n->nlmsg_flags & NLM_F_ACK_TLVS) &&
+        n->nlmsg_len >= NLMSG_HDRLEN + sizeof(struct nlmsgerr)) {
+        const struct nlmsgerr *e = (const struct nlmsgerr *)NLMSG_DATA(n);
+        size_t off = sizeof(*e);
+        if (!(n->nlmsg_flags & NLM_F_CAPPED)) {
+            if (e->msg.nlmsg_len >= NLMSG_HDRLEN)
+                off += e->msg.nlmsg_len - NLMSG_HDRLEN;
+        }
+        const char *p = (const char *)e + off;
+        const char *end = (const char *)n + n->nlmsg_len;
+        while (p + NLA_HDRLEN <= end) {
+            const struct nlattr *a = (const struct nlattr *)p;
+            if (a->nla_len < NLA_HDRLEN || p + a->nla_len > end)
+                break;
+            if ((a->nla_type & NLA_TYPE_MASK) == NLMSGERR_ATTR_MSG)
+                ext = p + NLA_HDRLEN;
+            p += NLA_ALIGN(a->nla_len);
+        }
+    }
+    tc__set_err(ctx, err, ext);
+}
 
 /*
  * nl_transact – patch message length + seq, send, receive ACK.
@@ -192,49 +264,70 @@ static void nl_nest_end(char *buf, int *pos, int nest_off)
  */
 static int nl_transact(tc_nl_ctx_t *ctx, char *buf, int msg_len)
 {
+    if (msg_len < NLMSG_HDRLEN || msg_len > NL_BUF_SIZE) {
+        errno = EMSGSIZE;
+        tc__set_err(ctx, EMSGSIZE, "netlink message overflow");
+        return -EMSGSIZE;
+    }
     struct nlmsghdr *nlh = (struct nlmsghdr *)buf;
     nlh->nlmsg_len = (uint32_t)msg_len;
     nlh->nlmsg_seq = ctx->seq++;
     nlh->nlmsg_pid = 0;
+#ifdef NLM_F_ACK_TLVS
+    nlh->nlmsg_flags |= NLM_F_ACK_TLVS;
+#endif
 
     struct sockaddr_nl dst;
     memset(&dst, 0, sizeof(dst));
     dst.nl_family = AF_NETLINK;
 
     if (sendto(ctx->fd, buf, (size_t)msg_len, 0,
-               (struct sockaddr *)&dst, sizeof(dst)) < 0)
-        return -1;
+               (struct sockaddr *)&dst, sizeof(dst)) < 0) {
+        int e = errno;
+        tc__set_err(ctx, e, "netlink send failed");
+        return -e;
+    }
 
-    /*
-     * Loop until we receive the ACK for *our* sequence number.
-     * An unsolicited netlink notification (link-up/down event, kernel
-     * route change) arriving before the ACK would otherwise be silently
-     * parsed as our response, corrupting the return value.
-     */
     uint32_t sent_seq = nlh->nlmsg_seq;
     char rbuf[NL_RECV_SIZE];
     for (;;) {
         ssize_t n = recv(ctx->fd, rbuf, sizeof(rbuf), 0);
-        if (n < (ssize_t)NLMSG_HDRLEN)
-            return -1;
-
-        struct nlmsghdr *ack = (struct nlmsghdr *)rbuf;
-
-        /* Discard any message that isn't our ACK */
-        if (ack->nlmsg_seq != sent_seq)
-            continue;
-
-        if (ack->nlmsg_type != NLMSG_ERROR)
-            return -1;
-        if ((size_t)n < NLMSG_HDRLEN + sizeof(struct nlmsgerr))
-            return -1;
-
-        struct nlmsgerr *err = (struct nlmsgerr *)NLMSG_DATA(ack);
-        if (err->error != 0) {
-            errno = -err->error;
-            return err->error;   /* negative errno */
+        if (n < 0) {
+            if (errno == EINTR)
+                continue;
+            int e = errno;
+            tc__set_err(ctx, e, "netlink receive failed");
+            return -e;
         }
-        return 0;
+        if (n < (ssize_t)NLMSG_HDRLEN) {
+            errno = EBADMSG;
+            tc__set_err(ctx, EBADMSG, "short netlink reply");
+            return -EBADMSG;
+        }
+
+        int rem = (int)n;
+        for (struct nlmsghdr *ack = (struct nlmsghdr *)rbuf;
+             NLMSG_OK(ack, rem); ack = NLMSG_NEXT(ack, rem)) {
+            if (ack->nlmsg_seq != sent_seq)
+                continue;
+            if (ack->nlmsg_type == NLMSG_DONE)
+                return 0;
+            if (ack->nlmsg_type != NLMSG_ERROR)
+                continue;
+            if (ack->nlmsg_len < NLMSG_HDRLEN + sizeof(struct nlmsgerr)) {
+                errno = EBADMSG;
+                return -EBADMSG;
+            }
+            struct nlmsgerr *err = (struct nlmsgerr *)NLMSG_DATA(ack);
+            if (err->error != 0) {
+                int e = -err->error;
+                errno = e;
+                tc__parse_extack(ctx, ack, e);
+                return err->error;
+            }
+            ctx->err[0] = '\0';
+            return 0;
+        }
     }
 }
 
@@ -285,6 +378,12 @@ tc_nl_ctx_t *tc_nl_open(void)
         free(ctx);
         return NULL;
     }
+
+    int one = 1;
+    setsockopt(ctx->fd, SOL_NETLINK, NETLINK_EXT_ACK, &one, sizeof(one));
+    setsockopt(ctx->fd, SOL_NETLINK, NETLINK_CAP_ACK, &one, sizeof(one));
+    struct timeval tv = { .tv_sec = 2, .tv_usec = 0 };
+    setsockopt(ctx->fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
     struct sockaddr_nl sa;
     memset(&sa, 0, sizeof(sa));
@@ -653,6 +752,268 @@ static int tc__mirred_filter_add(tc_nl_ctx_t *ctx,
 }
 
 /* ════════════════════════════════════════════════════════════════════════
+ * Netlink dump helper + self-healing queries
+ * ════════════════════════════════════════════════════════════════════════ */
+
+typedef void (*tc_dump_cb_t)(const struct nlmsghdr *n, void *arg);
+
+/* Send a dump request and feed matching replies to cb until NLMSG_DONE. */
+static int tc__dump_request(tc_nl_ctx_t *ctx, char *buf, int msg_len,
+                            tc_dump_cb_t cb, void *arg)
+{
+    struct nlmsghdr *nlh = (struct nlmsghdr *)buf;
+    nlh->nlmsg_len = (uint32_t)msg_len;
+    nlh->nlmsg_seq = ctx->seq++;
+    nlh->nlmsg_pid = 0;
+
+    struct sockaddr_nl dst;
+    memset(&dst, 0, sizeof(dst));
+    dst.nl_family = AF_NETLINK;
+    if (sendto(ctx->fd, buf, (size_t)msg_len, 0,
+               (struct sockaddr *)&dst, sizeof(dst)) < 0) {
+        int e = errno;
+        tc__set_err(ctx, e, "netlink dump send failed");
+        return -e;
+    }
+
+    uint32_t seq = nlh->nlmsg_seq;
+    char rbuf[NL_RECV_SIZE];
+    for (;;) {
+        ssize_t n = recv(ctx->fd, rbuf, sizeof(rbuf), 0);
+        if (n < 0) {
+            if (errno == EINTR)
+                continue;
+            int e = errno;
+            if (e == EAGAIN || e == EWOULDBLOCK) {
+                tc__set_err(ctx, ETIMEDOUT, "netlink dump timed out");
+                return -ETIMEDOUT;
+            }
+            tc__set_err(ctx, e, "netlink dump receive failed");
+            return -e;
+        }
+        int rem = (int)n;
+        for (struct nlmsghdr *h = (struct nlmsghdr *)rbuf;
+             NLMSG_OK(h, rem); h = NLMSG_NEXT(h, rem)) {
+            if (h->nlmsg_seq != seq)
+                continue;
+            if (h->nlmsg_type == NLMSG_DONE)
+                return 0;
+            if (h->nlmsg_type == NLMSG_ERROR) {
+                if (h->nlmsg_len < NLMSG_HDRLEN + sizeof(struct nlmsgerr)) {
+                    tc__set_err(ctx, EBADMSG, "short netlink error");
+                    return -EBADMSG;
+                }
+                const struct nlmsgerr *err = (const struct nlmsgerr *)NLMSG_DATA(h);
+                if (!err->error)
+                    return 0;
+                int e = -err->error;
+                errno = e;
+                tc__parse_extack(ctx, h, e);
+                return -e;
+            }
+            if (cb)
+                cb(h, arg);
+        }
+    }
+}
+
+struct tc_kind_query {
+    unsigned int ifindex;
+    int          found;
+    char         kind[32];
+};
+
+static void tc__link_kind_cb(const struct nlmsghdr *n, void *arg)
+{
+    if (n->nlmsg_type != RTM_NEWLINK)
+        return;
+    const struct ifinfomsg *ifi = (const struct ifinfomsg *)NLMSG_DATA(n);
+    struct tc_kind_query *q = arg;
+    if (q->ifindex && (unsigned int)ifi->ifi_index != q->ifindex)
+        return;
+
+    int len = (int)n->nlmsg_len - (int)NLMSG_LENGTH(sizeof(*ifi));
+    const struct rtattr *rta = IFLA_RTA(ifi);
+    for (; RTA_OK(rta, len); rta = RTA_NEXT(rta, len)) {
+        if ((rta->rta_type & NLA_TYPE_MASK) != IFLA_LINKINFO)
+            continue;
+        int ilen = (int)RTA_PAYLOAD(rta);
+        const struct rtattr *in = (const struct rtattr *)RTA_DATA(rta);
+        for (; RTA_OK(in, ilen); in = RTA_NEXT(in, ilen)) {
+            if ((in->rta_type & NLA_TYPE_MASK) == IFLA_INFO_KIND) {
+                snprintf(q->kind, sizeof(q->kind), "%s",
+                         (const char *)RTA_DATA(in));
+                q->found = 1;
+            }
+        }
+    }
+    if (!q->found && ifi->ifi_index && (unsigned int)ifi->ifi_index == q->ifindex)
+        q->found = 1;
+}
+
+int tc_link_is_ifb(tc_nl_ctx_t *ctx, const char *name)
+{
+    if (!ctx || !name || !name[0]) {
+        errno = EINVAL;
+        return -1;
+    }
+    unsigned int idx = if_nametoindex(name);
+    if (!idx) {
+        errno = ENODEV;
+        tc__set_err(ctx, ENODEV, "interface not found");
+        return -1;
+    }
+    char buf[128];
+    memset(buf, 0, sizeof(buf));
+    struct nlmsghdr *nlh = (struct nlmsghdr *)buf;
+    nlh->nlmsg_type = RTM_GETLINK;
+    nlh->nlmsg_flags = NLM_F_REQUEST | NLM_F_DUMP;
+    int pos = NLMSG_HDRLEN;
+    struct ifinfomsg *ifi = (struct ifinfomsg *)(buf + pos);
+    ifi->ifi_family = AF_UNSPEC;
+    pos += (int)NLMSG_ALIGN(sizeof(*ifi));
+
+    struct tc_kind_query q = { .ifindex = idx };
+    int r = tc__dump_request(ctx, buf, pos, tc__link_kind_cb, &q);
+    if (r < 0)
+        return -1;
+    if (!q.found)
+        return 0;
+    return strcmp(q.kind, "ifb") == 0 ? 1 : 0;
+}
+
+struct qcheck {
+    unsigned int ul_idx, dl_idx;
+    int ul_cake, dl_cake, ingress;
+};
+
+static void tc__verify_cb(const struct nlmsghdr *n, void *arg)
+{
+    if (n->nlmsg_type != RTM_NEWQDISC)
+        return;
+    struct qcheck *q = arg;
+    const struct tcmsg *t = (const struct tcmsg *)NLMSG_DATA(n);
+    int len = (int)n->nlmsg_len - (int)NLMSG_LENGTH(sizeof(*t));
+    const struct rtattr *rta =
+        (const struct rtattr *)((const char *)t + NLMSG_ALIGN(sizeof(*t)));
+    const char *kind = NULL;
+    for (; RTA_OK(rta, len); rta = RTA_NEXT(rta, len)) {
+        if ((rta->rta_type & NLA_TYPE_MASK) == TCA_KIND)
+            kind = (const char *)RTA_DATA(rta);
+    }
+    if (!kind)
+        return;
+    unsigned int idx = (unsigned int)t->tcm_ifindex;
+    int cake = !strcmp(kind, "cake") || !strcmp(kind, "cake_mq");
+    if (t->tcm_parent == TC_H_ROOT && cake) {
+        if (idx == q->ul_idx) q->ul_cake = 1;
+        if (idx == q->dl_idx) q->dl_cake = 1;
+    }
+    if (t->tcm_parent == TC_H_INGRESS && idx == q->ul_idx &&
+        !strcmp(kind, "ingress"))
+        q->ingress = 1;
+}
+
+int tc_verify(tc_nl_ctx_t *ctx, const char *wan_if, const char *dl_if,
+              int check_ul, int check_dl)
+{
+    if (!ctx || !wan_if || (check_dl && (!dl_if || !dl_if[0]))) {
+        errno = EINVAL;
+        return -1;
+    }
+    struct qcheck q;
+    memset(&q, 0, sizeof(q));
+    if (check_ul || check_dl) {
+        q.ul_idx = if_nametoindex(wan_if);
+        if (!q.ul_idx) {
+            tc__set_err(ctx, ENODEV, wan_if);
+            errno = ENODEV;
+            return -1;
+        }
+    }
+    if (check_dl) {
+        q.dl_idx = if_nametoindex(dl_if);
+        if (!q.dl_idx) {
+            tc__set_err(ctx, ENODEV, dl_if);
+            errno = ENODEV;
+            return -1;
+        }
+    }
+
+    char buf[128];
+    memset(buf, 0, sizeof(buf));
+    struct nlmsghdr *nlh = (struct nlmsghdr *)buf;
+    nlh->nlmsg_type = RTM_GETQDISC;
+    nlh->nlmsg_flags = NLM_F_REQUEST | NLM_F_DUMP;
+    int pos = NLMSG_HDRLEN;
+    struct tcmsg *t = (struct tcmsg *)(buf + pos);
+    t->tcm_family = AF_UNSPEC;
+    pos += (int)NLMSG_ALIGN(sizeof(*t));
+
+    if (tc__dump_request(ctx, buf, pos, tc__verify_cb, &q) < 0)
+        return -1;
+    if (check_ul && !q.ul_cake) {
+        char msg[96];
+        snprintf(msg, sizeof(msg), "CAKE on %s was removed", wan_if);
+        tc__set_err(ctx, ENOENT, msg);
+        return 0;
+    }
+    if (check_dl && !q.dl_cake) {
+        char msg[96];
+        snprintf(msg, sizeof(msg), "CAKE on %s was removed", dl_if);
+        tc__set_err(ctx, ENOENT, msg);
+        return 0;
+    }
+    if (check_dl && !q.ingress) {
+        char msg[96];
+        snprintf(msg, sizeof(msg), "ingress redirect on %s was removed", wan_if);
+        tc__set_err(ctx, ENOENT, msg);
+        return 0;
+    }
+    return 1;
+}
+
+int tc_link_monitor_open(void)
+{
+    int fd = socket(AF_NETLINK, SOCK_RAW | SOCK_NONBLOCK | SOCK_CLOEXEC,
+                    NETLINK_ROUTE);
+    if (fd < 0)
+        return -1;
+    struct sockaddr_nl sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.nl_family = AF_NETLINK;
+    sa.nl_groups = RTMGRP_LINK;
+    if (bind(fd, (struct sockaddr *)&sa, sizeof(sa)) < 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+int tc_link_monitor_drain(int fd)
+{
+    if (fd < 0)
+        return 0;
+    char buf[4096];
+    int any = 0;
+    for (;;) {
+        ssize_t r = recv(fd, buf, sizeof(buf), 0);
+        if (r > 0) {
+            any = 1;
+            continue;
+        }
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r < 0 && errno == ENOBUFS) {
+            any = 1;
+            continue;
+        }
+        break;
+    }
+    return any;
+}
+
+/* ════════════════════════════════════════════════════════════════════════
  * Public: runtime rate control
  * ════════════════════════════════════════════════════════════════════════ */
 
@@ -693,8 +1054,8 @@ int tc_cake_set_bandwidth(tc_nl_ctx_t *ctx,
     }
 
     syslog(LOG_WARNING,
-           "tc_netlink: failed to set CAKE bandwidth on '%s' to %u kbps: %m",
-           iface, rate_kbps);
+           "tc_netlink: failed to set CAKE bandwidth on '%s' to %u kbps: %s",
+           iface, rate_kbps, tc_nl_last_error(ctx));
     return -1;
 }
 
@@ -706,9 +1067,13 @@ int tc_dl_setup(tc_nl_ctx_t            *ctx,
                 const char             *wan_if,
                 const char             *ifb_if,
                 uint32_t                rate_kbps,
-                const cake_qdisc_opts_t *opts_dl)
+                const cake_qdisc_opts_t *opts_dl,
+                int                    *created_ifb)
 {
-    if (!ctx || !wan_if || !wan_if[0] || !ifb_if || !ifb_if[0]) {
+    if (created_ifb)
+        *created_ifb = 0;
+    if (!ctx || !wan_if || !wan_if[0] || !ifb_if || !ifb_if[0] ||
+        !opts_dl) {
         errno = EINVAL;
         return -1;
     }
@@ -716,73 +1081,112 @@ int tc_dl_setup(tc_nl_ctx_t            *ctx,
     int ret;
     uint64_t rate_Bps = (uint64_t)rate_kbps * 125ULL;
 
-    /* ── 1. Create IFB interface ─────────────────────────────── */
-    ret = tc__link_create_ifb(ctx, ifb_if);
-    if (ret < 0 && errno != EEXIST) {
-        syslog(LOG_ERR, "tc_dl_setup: create IFB '%s': %m", ifb_if);
+    unsigned int wan_idx = if_nametoindex(wan_if);
+    if (!wan_idx) {
+        errno = ENODEV;
+        tc__set_err(ctx, ENODEV, wan_if);
+        syslog(LOG_ERR, "tc_dl_setup: unknown WAN interface '%s'", wan_if);
         return -1;
     }
+
+    /* ── 1. Create or validate the IFB interface ─────────────── */
+    unsigned int ifb_idx = if_nametoindex(ifb_if);
+    int created = 0;
+    if (!ifb_idx) {
+        ret = tc__link_create_ifb(ctx, ifb_if);
+        if (ret < 0 && ret != -EEXIST) {
+            if (ret == -EOPNOTSUPP || ret == -ENOENT)
+                tc__set_err(ctx, -ret,
+                            "cannot create IFB device - install kmod-ifb");
+            syslog(LOG_ERR, "tc_dl_setup: create IFB '%s': %s",
+                   ifb_if, tc_nl_last_error(ctx));
+            return -1;
+        }
+        created = (ret == 0);
+        ifb_idx = if_nametoindex(ifb_if);
+        if (!ifb_idx) {
+            errno = ENODEV;
+            tc__set_err(ctx, ENODEV, ifb_if);
+            return -1;
+        }
+    } else {
+        int is_ifb = tc_link_is_ifb(ctx, ifb_if);
+        if (is_ifb < 0)
+            return -1;
+        if (is_ifb != 1) {
+            errno = EINVAL;
+            tc__set_err(ctx, EINVAL, "dl_if exists but is not an IFB device");
+            syslog(LOG_ERR, "tc_dl_setup: '%s' is not an IFB device", ifb_if);
+            return -1;
+        }
+    }
+    if (created_ifb)
+        *created_ifb = created;
 
     /* ── 2. Bring IFB up ─────────────────────────────────────── */
     ret = tc__link_set_up(ctx, ifb_if);
     if (ret < 0) {
-        syslog(LOG_ERR, "tc_dl_setup: set IFB '%s' up: %m", ifb_if);
-        return -1;
+        syslog(LOG_ERR, "tc_dl_setup: set IFB '%s' up: %s",
+               ifb_if, tc_nl_last_error(ctx));
+        goto fail;
     }
 
-    unsigned int ifb_idx = if_nametoindex(ifb_if);
-    unsigned int wan_idx = if_nametoindex(wan_if);
-    if (!ifb_idx || !wan_idx) {
-        syslog(LOG_ERR, "tc_dl_setup: interface lookup failed");
-        return -1;
-    }
-
-    /* ── 3. CAKE root qdisc on IFB ───────────────────────────── */
-    /*
-     * Try change first; if absent, add.  This makes setup idempotent
-     * if the daemon is restarted without a full teardown.
-     */
-    ret = tc__cake_qdisc_op(ctx, ifb_idx, TC_H_ROOT, rate_Bps, opts_dl, 0);
-    if (ret < 0 && errno == ENOENT)
+    /* ── 3. Fresh CAKE root qdisc on IFB ─────────────────────── */
+    tc__qdisc_del(ctx, ifb_idx, TC_H_ROOT, 0);
+    ret = tc__cake_qdisc_op(ctx, ifb_idx, TC_H_ROOT, rate_Bps, opts_dl,
+                            NLM_F_CREATE | NLM_F_EXCL);
+    if (ret == -EEXIST) {
+        tc__qdisc_del(ctx, ifb_idx, TC_H_ROOT, 0);
         ret = tc__cake_qdisc_op(ctx, ifb_idx, TC_H_ROOT, rate_Bps, opts_dl,
                                 NLM_F_CREATE | NLM_F_EXCL);
-    if (ret < 0 && errno != EEXIST) {
-        syslog(LOG_ERR, "tc_dl_setup: CAKE qdisc on '%s': %m", ifb_if);
-        return -1;
     }
+    if (ret < 0) {
+        if (ret == -ENOENT && strstr(tc_nl_last_error(ctx), "nknown"))
+            tc__set_err(ctx, -ret, "CAKE unavailable - install kmod-sched-cake");
+        syslog(LOG_ERR, "tc_dl_setup: CAKE qdisc on '%s': %s",
+               ifb_if, tc_nl_last_error(ctx));
+        goto fail;
+    }
+    tc__cache_opts(ctx, ifb_idx, opts_dl);
 
-    /* Cache the DL opts so tc_cake_set_bandwidth fallback can use them */
-    if (opts_dl)
-        tc__cache_opts(ctx, ifb_idx, opts_dl);
-
-    /* ── 4. Ingress qdisc on WAN ─────────────────────────────── */
+    /* ── 4. Fresh ingress qdisc on WAN + redirect filter ─────── */
+    tc__ingress_del(ctx, wan_idx);
     ret = tc__ingress_add(ctx, wan_idx);
     if (ret < 0) {
-        syslog(LOG_ERR, "tc_dl_setup: ingress qdisc on '%s': %m", wan_if);
-        return -1;
+        syslog(LOG_ERR, "tc_dl_setup: ingress qdisc on '%s': %s",
+               wan_if, tc_nl_last_error(ctx));
+        goto fail;
     }
-
-    /* ── 5. u32 match-all + mirred redirect WAN → IFB ───────── */
     ret = tc__mirred_filter_add(ctx, wan_idx, ifb_idx);
     if (ret < 0) {
-        syslog(LOG_ERR, "tc_dl_setup: mirred filter '%s'→'%s': %m",
-               wan_if, ifb_if);
-        return -1;
+        syslog(LOG_ERR, "tc_dl_setup: mirred filter '%s'->'%s': %s",
+               wan_if, ifb_if, tc_nl_last_error(ctx));
+        goto fail;
     }
 
-    syslog(LOG_INFO, "tc_dl_setup: DL path ready (%s→%s @ %u kbps)",
+    syslog(LOG_INFO, "tc_dl_setup: DL path ready (%s->%s @ %u kbps)",
            wan_if, ifb_if, rate_kbps);
     return 0;
+
+fail:
+    if (wan_idx)
+        tc__ingress_del(ctx, wan_idx);
+    if (created)
+        tc__link_delete(ctx, ifb_if);
+    else if (ifb_idx)
+        tc__qdisc_del(ctx, ifb_idx, TC_H_ROOT, 0);
+    if (created_ifb)
+        *created_ifb = 0;
+    return -1;
 }
 
 void tc_dl_teardown(tc_nl_ctx_t *ctx,
                     const char  *wan_if,
-                    const char  *ifb_if)
+                    const char  *ifb_if,
+                    int          delete_ifb)
 {
     if (!ctx)
         return;
-
-    /* Filters are removed automatically when the ingress qdisc is deleted. */
 
     if (wan_if && wan_if[0]) {
         unsigned int wan_idx = if_nametoindex(wan_if);
@@ -791,12 +1195,13 @@ void tc_dl_teardown(tc_nl_ctx_t *ctx,
     }
 
     if (ifb_if && ifb_if[0]) {
-        unsigned int ifb_idx = if_nametoindex(ifb_if);
-        if (ifb_idx)
-            tc__qdisc_del(ctx, ifb_idx, TC_H_ROOT, 0);
-
-        /* Deleting the IFB link also removes its qdiscs. */
-        tc__link_delete(ctx, ifb_if);
+        if (delete_ifb) {
+            tc__link_delete(ctx, ifb_if);
+        } else {
+            unsigned int ifb_idx = if_nametoindex(ifb_if);
+            if (ifb_idx)
+                tc__qdisc_del(ctx, ifb_idx, TC_H_ROOT, 0);
+        }
     }
 
     syslog(LOG_INFO, "tc_dl_teardown: DL path removed (%s / %s)",
@@ -821,6 +1226,7 @@ int tc_ul_setup(tc_nl_ctx_t            *ctx,
     if (!wan_idx) {
         syslog(LOG_ERR, "tc_ul_setup: unknown interface '%s'", wan_if);
         errno = ENODEV;
+        tc__set_err(ctx, ENODEV, wan_if);
         return -1;
     }
 
@@ -848,21 +1254,17 @@ int tc_ul_setup(tc_nl_ctx_t            *ctx,
 
     int ret = tc__cake_qdisc_op(ctx, wan_idx, TC_H_ROOT, rate_Bps, opts_ul,
                                 NLM_F_CREATE | NLM_F_EXCL);
-
-    if (ret < 0 && errno == EEXIST) {
-        /*
-         * Extremely unlikely race (another process created a qdisc between
-         * our delete and create).  Fall back to a change-in-place which will
-         * at least update the rate.
-         */
-        syslog(LOG_WARNING,
-               "tc_ul_setup: EEXIST race on '%s', applying change in-place",
-               wan_if);
-        ret = tc__cake_qdisc_op(ctx, wan_idx, TC_H_ROOT, rate_Bps, opts_ul, 0);
+    if (ret == -EEXIST) {
+        tc__qdisc_del(ctx, wan_idx, TC_H_ROOT, 0);
+        ret = tc__cake_qdisc_op(ctx, wan_idx, TC_H_ROOT, rate_Bps, opts_ul,
+                                NLM_F_CREATE | NLM_F_EXCL);
     }
 
     if (ret < 0) {
-        syslog(LOG_ERR, "tc_ul_setup: CAKE qdisc on '%s': %m", wan_if);
+        if (ret == -ENOENT && strstr(tc_nl_last_error(ctx), "nknown"))
+            tc__set_err(ctx, -ret, "CAKE unavailable - install kmod-sched-cake");
+        syslog(LOG_ERR, "tc_ul_setup: CAKE qdisc on '%s': %s",
+               wan_if, tc_nl_last_error(ctx));
         return -1;
     }
 

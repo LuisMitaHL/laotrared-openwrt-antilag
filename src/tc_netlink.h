@@ -145,6 +145,12 @@ tc_nl_ctx_t *tc_nl_open(void);
  */
 void tc_nl_close(tc_nl_ctx_t *ctx);
 
+/*
+ * tc_nl_last_error  –  human-readable detail for the last failed operation
+ * (includes kernel extended-ACK message when available).
+ */
+const char *tc_nl_last_error(tc_nl_ctx_t *ctx);
+
 /* ── Per-tin runtime statistics ─────────────────────────────── */
 
 /*
@@ -241,7 +247,8 @@ int tc_dl_setup(tc_nl_ctx_t            *ctx,
                 const char             *wan_if,
                 const char             *ifb_if,
                 uint32_t                rate_kbps,
-                const cake_qdisc_opts_t *opts_dl);
+                const cake_qdisc_opts_t *opts_dl,
+                int                    *created_ifb);
 
 /*
  * tc_dl_teardown  –  remove the download shaping path.
@@ -255,7 +262,8 @@ int tc_dl_setup(tc_nl_ctx_t            *ctx,
  */
 void tc_dl_teardown(tc_nl_ctx_t *ctx,
                     const char  *wan_if,
-                    const char  *ifb_if);
+                    const char  *ifb_if,
+                    int          delete_ifb);
 
 /* ── Lifecycle: upload path setup/teardown ──────────────────── */
 
@@ -280,5 +288,25 @@ int tc_ul_setup(tc_nl_ctx_t            *ctx,
  *   tc qdisc del dev <wan_if> root
  */
 void tc_ul_teardown(tc_nl_ctx_t *ctx, const char *wan_if);
+
+/* ── Self-healing helpers ───────────────────────────────────── */
+
+/* Returns 1 if name is an IFB device, 0 if another kind, -1 on error. */
+int tc_link_is_ifb(tc_nl_ctx_t *ctx, const char *name);
+
+/*
+ * Verify the installed topology:
+ * returns 1 when UL CAKE, DL CAKE and (for IFB DL) WAN ingress all exist,
+ * 0 when something was removed (tc_nl_last_error explains what),
+ * -1 on an interface lookup or netlink error.
+ */
+int tc_verify(tc_nl_ctx_t *ctx, const char *wan_if, const char *dl_if,
+              int check_ul, int check_dl);
+
+/* Open a non-blocking NETLINK_ROUTE socket subscribed to link events. */
+int tc_link_monitor_open(void);
+
+/* Drain pending link-event messages; returns 1 if any event arrived. */
+int tc_link_monitor_drain(int fd);
 
 #endif /* TC_NETLINK_H */
