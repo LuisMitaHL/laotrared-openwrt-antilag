@@ -6,6 +6,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,10 +27,35 @@ static const char *uci_get(struct uci_context *ctx,
     return NULL;
 }
 
+static int config_verbose;
+
+void config_set_verbose(int enabled)
+{
+    config_verbose = enabled ? 1 : 0;
+}
+
+static void config_log(int priority, const char *fmt, ...)
+{
+    va_list ap;
+
+    va_start(ap, fmt);
+    vsyslog(priority, fmt, ap);
+    va_end(ap);
+
+    if (config_verbose && priority <= LOG_WARNING) {
+        fputs("antilag: ", stderr);
+        va_start(ap, fmt);
+        vfprintf(stderr, fmt, ap);
+        va_end(ap);
+        fputc('\n', stderr);
+    }
+}
+
 static void log_bad_value(const char *name, const char *value)
 {
-    syslog(LOG_WARNING, "config: ignoring invalid value '%s' for option '%s'",
-           value ? value : "", name);
+    config_log(LOG_WARNING,
+               "config: ignoring invalid value '%s' for option '%s'",
+               value ? value : "", name);
 }
 
 /*
@@ -59,7 +85,7 @@ static void derive_dl_if(cake_config_t *cfg)
     snprintf(name, sizeof(name), "ifb%.8s%04lx",
              cfg->ul_if, h & 0xffffUL);
 
-    syslog(LOG_WARNING,
+    config_log(LOG_WARNING,
            "config: dl_if '%s' exceeds the kernel's 15-character "
            "interface-name limit, using '%s' (derived from ul_if '%s')",
            cfg->dl_if, name, cfg->ul_if);
@@ -387,7 +413,7 @@ static int add_reflector(cake_config_t *cfg, const char *s, int *seen, int quiet
 
     if (inet_pton(AF_INET, buf, &a) != 1) {
         if (!quiet)
-            syslog(LOG_WARNING,
+            config_log(LOG_WARNING,
                    "config: ignoring reflector '%s' (IPv4 address required)",
                    buf);
         return -1;
@@ -433,7 +459,7 @@ static void load_reflectors_file(cake_config_t *cfg)
     int seen = 0, before = cfg->no_reflectors, bad = 0;
 
     if (!fp) {
-        syslog(LOG_WARNING,
+        config_log(LOG_WARNING,
                "config: cannot open reflectors_file '%s', using reflector list",
                cfg->reflectors_file);
         return;
@@ -461,17 +487,17 @@ static void load_reflectors_file(cake_config_t *cfg)
     fclose(fp);
 
     if (bad)
-        syslog(LOG_INFO,
+        config_log(LOG_INFO,
                "config: %s: skipped %d entries without a valid IPv4 address",
                cfg->reflectors_file, bad);
 
     if (cfg->no_reflectors == 0) {
-        syslog(LOG_WARNING,
+        config_log(LOG_WARNING,
                "config: reflectors_file '%s' has no usable IPv4 entries",
                cfg->reflectors_file);
         cfg->no_reflectors = before;
     } else {
-        syslog(LOG_INFO,
+        config_log(LOG_INFO,
                "config: loaded %d reflectors from '%s' (%d unique candidates)",
                cfg->no_reflectors, cfg->reflectors_file, seen);
         shuffle_reflectors(cfg);
@@ -488,11 +514,11 @@ static int config_validate(cake_config_t *cfg)
     int ok = 1;
 
     if (!cfg->ul_if[0] || !cfg->dl_if[0]) {
-        syslog(LOG_ERR, "config: dl_if and ul_if must be set");
+        config_log(LOG_ERR, "config: dl_if and ul_if must be set");
         ok = 0;
     }
     if (strcmp(cfg->ul_if, cfg->dl_if) == 0) {
-        syslog(LOG_ERR, "config: dl_if and ul_if must differ");
+        config_log(LOG_ERR, "config: dl_if and ul_if must differ");
         ok = 0;
     }
 
@@ -500,7 +526,7 @@ static int config_validate(cake_config_t *cfg)
     if (cfg->min_##d##_shaper_rate_kbps < 64) \
         cfg->min_##d##_shaper_rate_kbps = 64; \
     if (cfg->min_##d##_shaper_rate_kbps > cfg->max_##d##_shaper_rate_kbps) { \
-        syslog(LOG_ERR, "config: min_" #d "_shaper_rate_kbps (%u) > max (%u)", \
+        config_log(LOG_ERR, "config: min_" #d "_shaper_rate_kbps (%u) > max (%u)", \
                cfg->min_##d##_shaper_rate_kbps, \
                cfg->max_##d##_shaper_rate_kbps); \
         ok = 0; \
@@ -514,12 +540,12 @@ static int config_validate(cake_config_t *cfg)
 #undef CHECK_RATES
 
     if (cfg->no_reflectors < 1) {
-        syslog(LOG_ERR, "config: no usable reflectors");
+        config_log(LOG_ERR, "config: no usable reflectors");
         ok = 0;
     }
     CLAMP(cfg->no_pingers, 1, MAX_PINGERS);
     if (cfg->no_pingers > cfg->no_reflectors && cfg->no_reflectors > 0) {
-        syslog(LOG_WARNING,
+        config_log(LOG_WARNING,
                "config: no_pingers %d > reflectors %d, reducing",
                cfg->no_pingers, cfg->no_reflectors);
         cfg->no_pingers = cfg->no_reflectors;
@@ -681,14 +707,14 @@ int config_load(const char *section_name, cake_config_t *cfg)
     if (!ctx) return -1;
 
     if (uci_load(ctx, "antilag", &pkg) != UCI_OK) {
-        syslog(LOG_ERR, "config: cannot load UCI package 'antilag'");
+        config_log(LOG_ERR, "config: cannot load UCI package 'antilag'");
         uci_free_context(ctx);
         return -1;
     }
 
     sec = uci_lookup_section(ctx, pkg, section_name);
     if (!sec) {
-        syslog(LOG_ERR, "config: UCI section 'antilag.%s' not found",
+        config_log(LOG_ERR, "config: UCI section 'antilag.%s' not found",
                section_name);
         uci_unload(ctx, pkg);
         uci_free_context(ctx);

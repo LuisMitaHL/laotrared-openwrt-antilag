@@ -340,6 +340,13 @@ typedef struct {
 } cake_config_t;
 
 int  config_load(const char *uci_section, cake_config_t *cfg);
+
+/*
+ * config_set_verbose – mirror configuration warnings/errors to stderr in
+ * addition to syslog.  Used by `antilag validate` so the CLI and LuCI can
+ * show why a section was rejected.
+ */
+void config_set_verbose(int enabled);
 void config_set_defaults(cake_config_t *cfg);
 
 /* Random 32-bit value from the config module's seeded xorshift RNG. */

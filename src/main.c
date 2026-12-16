@@ -3423,8 +3423,12 @@ static int daemon_run(const char *section)
 static int validate_instance(const char *section)
 {
     cake_config_t cfg;
+    int rc;
 
-    if (config_load(section, &cfg) < 0) {
+    config_set_verbose(1);
+    rc = config_load(section, &cfg);
+    config_set_verbose(0);
+    if (rc < 0) {
         fprintf(stderr, "antilag: config section '%s' is invalid\n", section);
         return 1;
     }
