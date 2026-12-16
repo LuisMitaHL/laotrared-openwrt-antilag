@@ -151,6 +151,15 @@ typedef struct {
      */
     int      log_records;
 
+    /*
+     * log_census – emit opt-in Phase 5a META/CENSUS diagnostics to syslog.
+     * CENSUS runs every 5 s and includes shaper/OWD/load, CAKE tin totals,
+     * and aggregate TCP socket diagnostics.  Off by default; no shaping or
+     * control behavior depends on it.
+     * UCI option: log_census (dynamic instances only)
+     */
+    int      log_census;
+
     /* ── Standalone CAKE qdisc setup options ──────────────────────────
      *
      * These control how the daemon creates the CAKE qdiscs at startup.

@@ -321,6 +321,7 @@ void config_set_defaults(cake_config_t *cfg)
     cfg->if_up_check_interval_us             = 10000000; /* 10 s   */
     cfg->qdisc_stats_debug                   = 0;        /* silent */
     cfg->log_records                         = 0;        /* opt-in */
+    cfg->log_census                          = 0;        /* opt-in */
 
     /* ── CAKE qdisc options – "piece of cake" defaults ────────── */
     cfg->cake_overhead   = 0;              /* no overhead compensation */
@@ -565,6 +566,7 @@ static int config_validate(cake_config_t *cfg)
     CLAMP(cfg->cake_ack_filter, 0, 2);
     CLAMP(cfg->cake_mq, 0, 1);
     CLAMP(cfg->log_records, 0, 1);
+    CLAMP(cfg->log_census, 0, 1);
 
     return ok ? 0 : -1;
 }
@@ -836,6 +838,7 @@ int config_load(const char *section_name, cake_config_t *cfg)
     UCI_S_US (if_up_check_interval_us,              "if_up_check_interval_s");
     UCI_INT  (qdisc_stats_debug,                    "qdisc_stats_debug");
     UCI_INT  (log_records,                          "log_records");
+    UCI_INT  (log_census,                           "log_census");
 
     /* ── CAKE qdisc options ─────────────────────────────────── */
     v = uci_get(ctx, sec, "cake_overhead");

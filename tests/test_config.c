@@ -58,6 +58,7 @@ static void test_defaults(void)
     CHECK(c.cake_ul_flow_mode == 7);
     CHECK(c.retain_reflector_stats == 1);
     CHECK(c.log_records == 0);
+    CHECK(c.log_census == 0);
     assert_unique_valid_reflectors(&c);
 }
 
@@ -77,6 +78,7 @@ static void test_safe_parsing_and_clamps(void)
     uci_test_set_string("cake_rtt_ms", "12.5");
     uci_test_set_string("retain_reflector_stats", "7");
     uci_test_set_string("log_records", "7");
+    uci_test_set_string("log_census", "7");
     CHECK(config_load("wan", &c) == 0);
     CHECK(c.reflector_ping_interval_us == 300000);
     CHECK(c.monitor_achieved_rates_interval_us == 200500);
@@ -90,6 +92,7 @@ static void test_safe_parsing_and_clamps(void)
     CHECK(c.cake_rtt_us == 12500);
     CHECK(c.retain_reflector_stats == 1);
     CHECK(c.log_records == 1);
+    CHECK(c.log_census == 1);
 }
 
 static void test_invalid_rejected(void)
