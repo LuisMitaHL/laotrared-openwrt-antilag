@@ -24,12 +24,13 @@
  * by `antilag apply` and rendered as a compact fixed-rate block.
  *
  * Per-instance state logic (in priority order):
- *   1. status file exists and parses   → stats (+ optional tin tables) (dynamic)
+ *   1. dynamic ubus `antilag.<sid>.status` succeeds → live stats
+ *   2. status file exists and parses   → stats (+ optional tin tables) (dynamic)
  *                                        or compact block (static)
- *   2. file exists but content invalid → red parse-error row (never silent)
- *   3. file exists but unreadable      → red unreadable row (never silent)
- *   4. UCI enabled = 1 but no file     → enabled but not started / crashed
- *   5. UCI enabled = 0                 → disabled
+ *   3. file exists but content invalid → red parse-error row (never silent)
+ *   4. file exists but unreadable      → red unreadable row (never silent)
+ *   5. UCI enabled = 1 but no status   → enabled but not started / crashed
+ *   6. UCI enabled = 0                 → disabled
  */
 
 var callFileRead = rpc.declare({
@@ -524,7 +525,50 @@ function decodePayload(v) {
     return v;
 }
 
-function fetchInstance(sid) {
+var ubusStatusCalls = {};
+
+/*
+ * normalizeUbusStatus – convert the ubus status payload to the same
+ * flat shape as the JSON status file (cake_dl / cake_ul sections).
+ * Everything else is already shared between both formats.
+ */
+function normalizeUbusStatus(st) {
+    function qdisc(dir) {
+        if (!dir || !Array.isArray(dir.tins))
+            return null;
+        return {
+            kind: dir.qdisc || '',
+            tin_cnt: dir.tins.length,
+            capacity_bps: dir.capacity_bps || 0,
+            memory_limit: dir.memory_limit || 0,
+            memory_used: dir.memory_used || 0,
+            active_queues: dir.active_queues || 0,
+            tins: dir.tins
+        };
+    }
+
+    st.cake_dl = qdisc(st.download);
+    st.cake_ul = qdisc(st.upload);
+    return st;
+}
+
+function fetchUbusInstance(sid) {
+    var fn = ubusStatusCalls[sid];
+    if (!fn) {
+        fn = ubusStatusCalls[sid] = rpc.declare({
+            object: 'antilag.' + sid,
+            method: 'status',
+            reject: true
+        });
+    }
+    return fn().then(function(res) {
+        if (!res || typeof res !== 'object' || !res.state)
+            throw new Error('invalid ubus status payload');
+        return normalizeUbusStatus(res);
+    });
+}
+
+function fetchFileInstance(sid) {
     return Promise.all([
         callFileStat(statusPath(sid)).catch(function() { return ''; }),
         callFileRead(statusPath(sid)).catch(function() { return ''; })
@@ -533,9 +577,22 @@ function fetchInstance(sid) {
     });
 }
 
+function fetchInstance(sid) {
+    if (uci.get('antilag', sid, 'mode') === 'static')
+        return fetchFileInstance(sid);
+
+    return fetchUbusInstance(sid).then(function(st) {
+        return { sid: sid, exists: true, raw: '', status: st };
+    }).catch(function() {
+        return fetchFileInstance(sid);
+    });
+}
+
 function buildInstanceBlock(inst, withTins) {
-    var st = null;
-    try { if (inst.raw) st = JSON.parse(inst.raw); } catch (e) {}
+    var st = inst.status || null;
+    if (!st) {
+        try { if (inst.raw) st = JSON.parse(inst.raw); } catch (e) {}
+    }
 
     var wrap = E('div', { 'class': 'cbi-section', 'style': 'margin-bottom:1em' },
         [ E('h3', {}, _('Antilag') + ' – ' + inst.sid) ]);
