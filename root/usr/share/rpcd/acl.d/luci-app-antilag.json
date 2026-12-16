@@ -10,7 +10,8 @@
             "ubus": {
                 "file":    [ "read", "stat" ],
                 "service": [ "list" ],
-                "luci":    [ "getInitList", "getInitStatus", "setInitAction" ]
+                "luci":    [ "getInitList", "getInitStatus", "setInitAction" ],
+                "antilag.*": [ "status" ]
             }
         },
         "write": {

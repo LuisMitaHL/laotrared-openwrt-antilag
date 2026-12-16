@@ -48,11 +48,13 @@
 #include <linux/filter.h>
 
 #include <libubox/uloop.h>
+#include <libubox/blobmsg.h>
 
 #include "config.h"
 #include "control.h"
 #include "rate_monitor.h"
 #include "tc_netlink.h"
+#include "ubus_status.h"
 
 /* ────────────────────────────────────────────────────────────── */
 /*  Constants                                                     */
@@ -568,6 +570,151 @@ static void write_status_file(autorate_t *ar)
 
     fclose(f);
     rename(ar->status_tmp_path, ar->status_path);
+}
+
+/*
+ * fill_ubus_status – payload for `ubus call antilag.<instance> status`.
+ * Mirrors the JSON status document, with nested per-direction tables and
+ * live CAKE qdisc statistics when the qdisc is reachable.
+ */
+static void ubus_add_tins(struct blob_buf *b, const cake_qdisc_stats_t *st)
+{
+    void *tins = blobmsg_open_array(b, "tins");
+    for (int i = 0; i < st->tin_cnt; i++) {
+        const cake_tin_stats_t *t = &st->tins[i];
+        void *tin = blobmsg_open_table(b, NULL);
+        blobmsg_add_u64(b, "threshold_bps", t->threshold_bps);
+        blobmsg_add_u32(b, "sent_packets", t->sent_packets);
+        blobmsg_add_u64(b, "sent_bytes", t->sent_bytes);
+        blobmsg_add_u32(b, "dropped_packets", t->dropped_packets);
+        blobmsg_add_u64(b, "dropped_bytes", t->dropped_bytes);
+        blobmsg_add_u32(b, "ecn_packets", t->ecn_packets);
+        blobmsg_add_u64(b, "ecn_bytes", t->ecn_bytes);
+        blobmsg_add_u32(b, "backlog_bytes", t->backlog_bytes);
+        blobmsg_add_u32(b, "target_us", t->target_us);
+        blobmsg_add_u32(b, "interval_us", t->interval_us);
+        blobmsg_add_u32(b, "peak_delay_us", t->peak_delay_us);
+        blobmsg_add_u32(b, "avg_delay_us", t->avg_delay_us);
+        blobmsg_add_u32(b, "base_delay_us", t->base_delay_us);
+        blobmsg_add_u32(b, "way_misses", t->way_misses);
+        blobmsg_add_u32(b, "way_collisions", t->way_collisions);
+        blobmsg_add_u32(b, "sparse_flows", t->sparse_flows);
+        blobmsg_add_u32(b, "bulk_flows", t->bulk_flows);
+        blobmsg_add_u32(b, "unresp_flows", t->unresp_flows);
+        blobmsg_close_table(b, tin);
+    }
+    blobmsg_close_array(b, tins);
+}
+
+static void ubus_add_dir(struct blob_buf *b, const char *name, autorate_t *ar,
+                         int dir, const cake_qdisc_stats_t *st, int have_st)
+{
+    const cake_config_t *c = &ar->cfg;
+    void *t = blobmsg_open_table(b, name);
+
+    blobmsg_add_string(b, "interface", dir == DIR_DL ? c->dl_if : c->ul_if);
+    blobmsg_add_u8(b, "adjust",
+                   dir == DIR_DL ? c->adjust_dl_shaper_rate
+                                 : c->adjust_ul_shaper_rate);
+    blobmsg_add_string(b, "qdisc", have_st ? st->kind : "");
+    blobmsg_add_u32(b, "shaper_kbps", ar->shaper_rate_kbps[dir]);
+    blobmsg_add_u32(b, "achieved_kbps", ar->achieved_rate_kbps[dir]);
+    blobmsg_add_u32(b, "min_kbps",
+                    dir == DIR_DL ? c->min_dl_shaper_rate_kbps
+                                  : c->min_ul_shaper_rate_kbps);
+    blobmsg_add_u32(b, "base_kbps",
+                    dir == DIR_DL ? c->base_dl_shaper_rate_kbps
+                                  : c->base_ul_shaper_rate_kbps);
+    blobmsg_add_u32(b, "max_kbps",
+                    dir == DIR_DL ? c->max_dl_shaper_rate_kbps
+                                  : c->max_ul_shaper_rate_kbps);
+    blobmsg_add_string(b, "load", load_str(ar->load_condition[dir]));
+    blobmsg_add_u8(b, "bufferbloat", ar->bufferbloat_detected[dir]);
+    blobmsg_add_u64(b, "avg_owd_delta_us",
+                    (uint64_t)ar->avg_owd_delta_us[dir]);
+    blobmsg_add_u64(b, "delay_thr_us",
+                    (uint64_t)ar->comp_delay_thr_us[dir]);
+    blobmsg_add_u64(b, "max_adjust_up_thr_us",
+                    (uint64_t)ar->comp_up_thr_us[dir]);
+    blobmsg_add_u64(b, "max_adjust_down_thr_us",
+                    (uint64_t)ar->comp_down_thr_us[dir]);
+    if (have_st) {
+        blobmsg_add_u64(b, "capacity_bps", st->capacity_bps);
+        blobmsg_add_u32(b, "memory_limit", st->memory_limit);
+        blobmsg_add_u32(b, "memory_used", st->memory_used);
+        blobmsg_add_u32(b, "active_queues", st->active_queues);
+        ubus_add_tins(b, st);
+    }
+    blobmsg_close_table(b, t);
+}
+
+static int fill_ubus_status(struct blob_buf *b, void *priv)
+{
+    autorate_t *ar = priv;
+    cake_qdisc_stats_t dl_stats = { 0 }, ul_stats = { 0 };
+    int have_dl = 0, have_ul = 0;
+
+    if (ar->tc_nl && ar->dl_setup_done)
+        have_dl = tc_cake_get_stats(ar->tc_nl, ar->cfg.dl_if, &dl_stats) == 0;
+    if (ar->tc_nl && ar->ul_setup_done)
+        have_ul = tc_cake_get_stats(ar->tc_nl, ar->cfg.ul_if, &ul_stats) == 0;
+
+    int64_t t_now = now_us();
+    int64_t uptime_s = (t_now - ar->t_started_us) / 1000000LL;
+    long dl_owd_ms10 = (long)((ar->avg_owd_delta_us[DIR_DL] + 50LL) / 100LL);
+    long ul_owd_ms10 = (long)((ar->avg_owd_delta_us[DIR_UL] + 50LL) / 100LL);
+    int spare = ar->pool_n > ar->no_active_reflectors
+              ? ar->pool_n - ar->no_active_reflectors : 0;
+
+    blobmsg_add_string(b, "instance", ar->cfg.instance_id);
+    blobmsg_add_string(b, "mode", "dynamic");
+    blobmsg_add_string(b, "state", state_str(ar->main_state));
+    blobmsg_add_u8(b, "link_up", ar->link_up);
+    blobmsg_add_string(b, "dl_if", ar->cfg.dl_if);
+    blobmsg_add_string(b, "ul_if", ar->cfg.ul_if);
+    blobmsg_add_u32(b, "shaper_dl_kbps", ar->shaper_rate_kbps[DIR_DL]);
+    blobmsg_add_u32(b, "shaper_ul_kbps", ar->shaper_rate_kbps[DIR_UL]);
+    blobmsg_add_u32(b, "achieved_dl_kbps", ar->achieved_rate_kbps[DIR_DL]);
+    blobmsg_add_u32(b, "achieved_ul_kbps", ar->achieved_rate_kbps[DIR_UL]);
+    blobmsg_add_string(b, "load_dl", load_str(ar->load_condition[DIR_DL]));
+    blobmsg_add_string(b, "load_ul", load_str(ar->load_condition[DIR_UL]));
+    blobmsg_add_u8(b, "bb_dl", ar->bufferbloat_detected[DIR_DL]);
+    blobmsg_add_u8(b, "bb_ul", ar->bufferbloat_detected[DIR_UL]);
+    blobmsg_add_u64(b, "avg_owd_dl_ms10", (uint64_t)(int64_t)dl_owd_ms10);
+    blobmsg_add_u64(b, "avg_owd_ul_ms10", (uint64_t)(int64_t)ul_owd_ms10);
+    blobmsg_add_u32(b, "active_reflectors", (uint32_t)ar->no_active_reflectors);
+    blobmsg_add_u32(b, "spare_reflectors", (uint32_t)spare);
+    blobmsg_add_u64(b, "uptime_s", (uint64_t)(uptime_s > 0 ? uptime_s : 0));
+    blobmsg_add_string(b, "error", ar->last_error);
+    blobmsg_add_string(b, "ping_type",
+                       ar->cfg.ping_type == 1 ? "timestamp" : "echo");
+
+    ubus_add_dir(b, "download", ar, DIR_DL, &dl_stats, have_dl);
+    ubus_add_dir(b, "upload", ar, DIR_UL, &ul_stats, have_ul);
+
+    void *arr = blobmsg_open_array(b, "reflectors");
+    for (int i = 0; i < ar->no_active_reflectors; i++) {
+        const reflector_t *r = &ar->reflectors[i];
+        void *rt = blobmsg_open_table(b, NULL);
+        blobmsg_add_string(b, "address", r->addr);
+        blobmsg_add_u8(b, "valid", r->baseline_valid);
+        blobmsg_add_u64(b, "dl_baseline_us",
+                        (uint64_t)r->dl_owd_baseline_us);
+        blobmsg_add_u64(b, "ul_baseline_us",
+                        (uint64_t)r->ul_owd_baseline_us);
+        blobmsg_add_u64(b, "dl_delta_ewma_us",
+                        (uint64_t)r->dl_owd_delta_ewma_us);
+        blobmsg_add_u64(b, "ul_delta_ewma_us",
+                        (uint64_t)r->ul_owd_delta_ewma_us);
+        blobmsg_add_u32(b, "offences", (uint32_t)r->sum_offences);
+        blobmsg_add_u32(b, "last_response_ms",
+                        r->last_response_us > 0 && t_now > r->last_response_us
+                        ? (uint32_t)((t_now - r->last_response_us) / 1000)
+                        : 0);
+        blobmsg_close_table(b, rt);
+    }
+    blobmsg_close_array(b, arr);
+    return 0;
 }
 
 /*
@@ -2544,6 +2691,8 @@ static int daemon_run(const char *section)
     signal(SIGINT,  handle_signal);
     signal(SIGTERM, handle_signal);
 
+    antilag_ubus_init(ar.cfg.instance_id, fill_ubus_status, &ar);
+
     ar.if_up_timer.cb = if_up_timer_cb;
     ar.startup_timer.cb = startup_timer_cb;
 
@@ -2570,6 +2719,7 @@ static int daemon_run(const char *section)
     }
 
     uloop_run();
+    antilag_ubus_shutdown();
     uloop_done();
 
     /* ── Graceful shutdown ───────────────────────────────────── */

@@ -21,7 +21,7 @@ define Package/antilag
   SECTION  := net
   CATEGORY := Network
   TITLE    := Antilag
-  DEPENDS  := +libubox +libuci +kmod-ifb +kmod-sched-cake \
+  DEPENDS  := +libubox +libubus +libuci +kmod-ifb +kmod-sched-cake \
               +kmod-sched-core +luci-base
 endef
 
@@ -69,7 +69,7 @@ define Build/Compile
 		--no-print-directory \
 		CC="$(TARGET_CC)" \
 		CFLAGS="$(TARGET_CFLAGS) -O2 -pipe -I$(STAGING_DIR)/usr/include" \
-		LDFLAGS="$(TARGET_LDFLAGS) -L$(STAGING_DIR)/usr/lib -lubox -luci"
+		LDFLAGS="$(TARGET_LDFLAGS) -L$(STAGING_DIR)/usr/lib -lubox -lubus -luci"
 	$(TARGET_CROSS)strip --strip-unneeded \
 		$(PKG_BUILD_DIR)/antilag
 endef
