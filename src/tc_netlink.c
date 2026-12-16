@@ -104,6 +104,11 @@
 #define TCA_EGRESS_REDIR  1
 #endif
 
+/* TCA_STATS_BASIC: basic qdisc byte/packet counters inside TCA_STATS2 */
+#ifndef TCA_STATS_BASIC
+#define TCA_STATS_BASIC  1
+#endif
+
 /*
  * TCA_MATCHALL_ACT – the only matchall option we use.
  * matchall is purpose-built for "match every packet"; unlike u32 it has no
