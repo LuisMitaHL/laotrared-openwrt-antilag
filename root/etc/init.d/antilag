@@ -6,6 +6,29 @@ STOP=10
 
 PROG=/usr/sbin/antilag
 
+validate_instance() {
+    local cfg="$1"
+    local enabled
+
+    config_get_bool enabled "$cfg" enabled 0
+    [ "$enabled" -eq 1 ] || return 0
+
+    if ! "$PROG" validate "$cfg"; then
+        logger -t antilag "config section '$cfg' is invalid; rejecting reload"
+        validate_failed=1
+    fi
+}
+
+validate_config() {
+    validate_failed=0
+    if ! config_load antilag; then
+        logger -t antilag "cannot load UCI package 'antilag'; rejecting reload"
+        return 1
+    fi
+    config_foreach validate_instance antilag
+    [ "$validate_failed" -eq 0 ]
+}
+
 # start_instance – one UCI section.
 #
 # Dynamic instances run as a procd-managed daemon (one process per
@@ -61,7 +84,10 @@ stop_orphans() {
 }
 
 start_service() {
-    config_load antilag
+    if ! validate_config; then
+        logger -t antilag "config validation failed; not starting instances"
+        return 1
+    fi
     config_foreach start_instance antilag
 }
 
@@ -72,6 +98,15 @@ stop_service() {
     return 0
 }
 
+restart() {
+    if ! validate_config; then
+        logger -t antilag "config validation failed; keeping existing instances"
+        return 1
+    fi
+    stop
+    start_service
+}
+
 reload_service() {
     # Use restart rather than stop+start.
     #
@@ -79,8 +114,8 @@ reload_service() {
     # on services that are already registered (running).  When the user
     # enables the service for the first time (enabled 0→1) there is no
     # running instance, so stop is a no-op and procd may silently skip the
-    # subsequent start.  restart() in rc.common handles both the cold-start
-    # and the already-running cases correctly.
+    # subsequent start.  restart() validates and handles both the
+    # cold-start and the already-running cases correctly.
     restart
 }
 
