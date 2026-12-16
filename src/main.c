@@ -133,6 +133,14 @@ typedef struct {
     int     sum_offences;
 } reflector_t;
 
+typedef struct {
+    int     valid;
+    int64_t dl_owd_baseline_us;
+    int64_t ul_owd_baseline_us;
+    int64_t dl_owd_delta_ewma_us;
+    int64_t ul_owd_delta_ewma_us;
+} retained_reflector_t;
+
 /* ────────────────────────────────────────────────────────────── */
 /*  Global application state                                      */
 /* ────────────────────────────────────────────────────────────── */
@@ -171,7 +179,11 @@ typedef struct {
     /* Reflectors */
     reflector_t reflectors[MAX_REFLECTORS];
     int         no_active_reflectors;  /* = min(cfg.no_pingers, cfg.no_reflectors) */
-    int         spare_idx;             /* next unused spare in cfg.reflectors[] */
+    int         pool_order[MAX_REFLECTORS];
+    int         pool_n;
+    retained_reflector_t retained[MAX_REFLECTORS];
+    int64_t     t_last_replacement_us;
+    int64_t     t_last_comparison_us;
     int64_t     t_last_reflector_health_us;
     int64_t     global_last_response_us;
 
@@ -1586,6 +1598,66 @@ static void stop_pinger(autorate_t *ar)
 }
 
 /* ────────────────────────────────────────────────────────────── */
+/*  Reflector pool lifecycle                                      */
+/* ────────────────────────────────────────────────────────────── */
+static void assign_reflector(autorate_t *ar, int ridx, int pool_idx,
+                             int64_t t_now_us)
+{
+    reflector_t *r = &ar->reflectors[ridx];
+    retained_reflector_t *rt = &ar->retained[pool_idx];
+
+    memset(r, 0, sizeof(*r));
+    snprintf(r->addr, sizeof(r->addr), "%s", ar->cfg.reflectors[pool_idx]);
+    r->last_response_us = t_now_us;
+
+    if (ar->cfg.retain_reflector_stats && rt->valid) {
+        r->baseline_valid = 1;
+        r->dl_owd_baseline_us = rt->dl_owd_baseline_us;
+        r->ul_owd_baseline_us = rt->ul_owd_baseline_us;
+        r->dl_owd_delta_ewma_us = rt->dl_owd_delta_ewma_us;
+        r->ul_owd_delta_ewma_us = rt->ul_owd_delta_ewma_us;
+    }
+}
+
+/* Swap the first spare into slot p; the replaced pool entry goes to the
+ * back of the queue and its baseline/EWMA stats are retained by pool index. */
+static int replace_reflector(autorate_t *ar, int p, int64_t t_now_us,
+                             const char *why)
+{
+    int n = ar->no_active_reflectors;
+    reflector_t *r = &ar->reflectors[p];
+
+    if (ar->pool_n <= n) {
+        syslog(LOG_INFO, "reflector %s %s, but no spare reflectors",
+               r->addr, why);
+        memset(r->offences, 0, sizeof(r->offences));
+        r->sum_offences = 0;
+        r->offences_idx = 0;
+        return 0;
+    }
+
+    int bad = ar->pool_order[p];
+    int fresh = ar->pool_order[n];
+    retained_reflector_t *rt = &ar->retained[bad];
+
+    rt->valid = ar->cfg.retain_reflector_stats && r->baseline_valid;
+    rt->dl_owd_baseline_us = r->dl_owd_baseline_us;
+    rt->ul_owd_baseline_us = r->ul_owd_baseline_us;
+    rt->dl_owd_delta_ewma_us = r->dl_owd_delta_ewma_us;
+    rt->ul_owd_delta_ewma_us = r->ul_owd_delta_ewma_us;
+
+    memmove(&ar->pool_order[n], &ar->pool_order[n + 1],
+            (size_t)(ar->pool_n - n - 1) * sizeof(int));
+    ar->pool_order[ar->pool_n - 1] = bad;
+    ar->pool_order[p] = fresh;
+
+    syslog(LOG_INFO, "reflector %s %s, replaced by %s",
+           r->addr, why, ar->cfg.reflectors[fresh]);
+    assign_reflector(ar, p, fresh, t_now_us);
+    return 1;
+}
+
+/* ────────────────────────────────────────────────────────────── */
 /*  Reflector health check timer                                  */
 /* ────────────────────────────────────────────────────────────── */
 static void health_timer_cb(struct uloop_timeout *t)
@@ -1609,6 +1681,68 @@ static void health_timer_cb(struct uloop_timeout *t)
     if (win <= 0 || win > MAX_OFFENCE_WINDOW)
         win = MAX_OFFENCE_WINDOW;
 
+    /* Periodic random rotation: at most one replacement per check. */
+    if (now > ar->t_last_replacement_us +
+              c->reflector_replacement_interval_us) {
+        ar->t_last_replacement_us = now;
+        if (ar->no_active_reflectors > 0) {
+            int p = (int)(config_random() %
+                          (uint32_t)ar->no_active_reflectors);
+            if (replace_reflector(ar, p, now, "rotated (periodic)"))
+                refresh_reflector_addrs(ar);
+        }
+        goto rearm;
+    }
+
+    /* Prefer the reflector with the lowest baseline/jitter in the pool. */
+    if (now > ar->t_last_comparison_us + c->reflector_comparison_interval_us) {
+        ar->t_last_comparison_us = now;
+
+        int n = ar->no_active_reflectors;
+        int all_valid = 1;
+        for (int i = 0; i < n; i++)
+            all_valid &= ar->reflectors[i].baseline_valid;
+
+        if (all_valid && n > 1) {
+            int64_t min_sum = INT64_MAX;
+            int64_t min_ewma[2] = { INT64_MAX, INT64_MAX };
+            for (int i = 0; i < n; i++) {
+                reflector_t *r = &ar->reflectors[i];
+                int64_t sum = r->dl_owd_baseline_us + r->ul_owd_baseline_us;
+                if (sum < min_sum) min_sum = sum;
+                if (r->dl_owd_delta_ewma_us < min_ewma[DIR_DL])
+                    min_ewma[DIR_DL] = r->dl_owd_delta_ewma_us;
+                if (r->ul_owd_delta_ewma_us < min_ewma[DIR_UL])
+                    min_ewma[DIR_UL] = r->ul_owd_delta_ewma_us;
+            }
+            for (int i = 0; i < n; i++) {
+                reflector_t *r = &ar->reflectors[i];
+                int64_t sum = r->dl_owd_baseline_us + r->ul_owd_baseline_us;
+                if (sum - min_sum >
+                    c->reflector_sum_owd_baselines_delta_thr_us) {
+                    if (replace_reflector(ar, i, now,
+                                          "has a high baseline"))
+                        refresh_reflector_addrs(ar);
+                    goto rearm;
+                }
+                if (r->dl_owd_delta_ewma_us - min_ewma[DIR_DL] >
+                    c->reflector_owd_delta_ewma_delta_thr_us) {
+                    if (replace_reflector(ar, i, now,
+                                          "is jittery (download)"))
+                        refresh_reflector_addrs(ar);
+                    goto rearm;
+                }
+                if (r->ul_owd_delta_ewma_us - min_ewma[DIR_UL] >
+                    c->reflector_owd_delta_ewma_delta_thr_us) {
+                    if (replace_reflector(ar, i, now,
+                                          "is jittery (upload)"))
+                        refresh_reflector_addrs(ar);
+                    goto rearm;
+                }
+            }
+        }
+    }
+
     for (int i = 0; i < ar->no_active_reflectors; i++) {
         reflector_t *r = &ar->reflectors[i];
 
@@ -1624,79 +1758,10 @@ static void health_timer_cb(struct uloop_timeout *t)
         r->sum_offences  += offence;
         r->offences_idx   = (widx + 1) % win;
 
-        if (r->sum_offences >= c->reflector_misbehaving_detection_thr &&
-            ar->spare_idx   <  c->no_reflectors) {
-
-            syslog(LOG_WARNING,
-                   "replacing misbehaving reflector %s with %s "
-                   "(%d/%d misses in window)",
-                   r->addr, c->reflectors[ar->spare_idx],
-                   r->sum_offences, win);
-
-            snprintf(r->addr, sizeof(r->addr),
-                     "%s", c->reflectors[ar->spare_idx++]);
-
-            /*
-             * Warm-start the new reflector's baseline using the median of
-             * the surviving active reflectors rather than zero.
-             *
-             * Setting baseline = 0 causes the first real sample to become
-             * the baseline immediately (the == 0 guard in process_owd).
-             * That single sample may be an outlier, and with
-             * alpha_baseline_increase = 0.001 the baseline barely moves
-             * upward afterwards.  If the new reflector's natural latency
-             * is higher than the first sample, the baseline undershoots for
-             * many minutes, making deltas look artificially elevated and
-             * triggering false bufferbloat detections that incorrectly
-             * reduce shaper rates — which is the "bufferbloat worsens over
-             * time until restart" symptom.
-             *
-             * Using the median of healthy reflectors gives a reasonable
-             * starting point that is in the right ballpark regardless of
-             * the new reflector's clock offset (the EWMA will correct the
-             * remainder within a few seconds at alpha_decrease = 0.9).
-             */
-            {
-                int64_t dl_vals[MAX_REFLECTORS];
-                int64_t ul_vals[MAX_REFLECTORS];
-                int n = 0;
-                for (int j = 0; j < ar->no_active_reflectors; j++) {
-                    if (j == i) continue;
-                    if (ar->reflectors[j].dl_owd_baseline_us > 0) {
-                        dl_vals[n] = ar->reflectors[j].dl_owd_baseline_us;
-                        ul_vals[n] = ar->reflectors[j].ul_owd_baseline_us;
-                        n++;
-                    }
-                }
-                if (n > 0) {
-                    /* Simple selection sort for small n (≤ 20) */
-                    for (int a = 0; a < n - 1; a++) {
-                        for (int b = a + 1; b < n; b++) {
-                            if (dl_vals[b] < dl_vals[a]) {
-                                int64_t tmp = dl_vals[a];
-                                dl_vals[a] = dl_vals[b];
-                                dl_vals[b] = tmp;
-                                tmp = ul_vals[a];
-                                ul_vals[a] = ul_vals[b];
-                                ul_vals[b] = tmp;
-                            }
-                        }
-                    }
-                    r->dl_owd_baseline_us = dl_vals[n / 2];
-                    r->ul_owd_baseline_us = ul_vals[n / 2];
-                } else {
-                    r->dl_owd_baseline_us = 0;
-                    r->ul_owd_baseline_us = 0;
-                }
-            }
-
-            r->dl_owd_delta_ewma_us = 0;
-            r->ul_owd_delta_ewma_us = 0;
-            r->last_response_us     = 0;
-            memset(r->offences, 0, sizeof(r->offences));
-            r->sum_offences = 0;
-            r->offences_idx = 0;
-            replaced = 1;
+        if (r->sum_offences >= c->reflector_misbehaving_detection_thr) {
+            if (replace_reflector(ar, i, now, "is not responding"))
+                replaced = 1;
+            break;  /* at most one replacement per check */
         }
     }
 
@@ -1962,6 +2027,10 @@ static void if_up_timer_cb(struct uloop_timeout *t)
                 r->sum_offences = 0;
                 r->offences_idx = 0;
             }
+            for (int i = 0; i < ar->pool_n; i++)
+                ar->retained[i].valid = 0;
+            ar->t_last_replacement_us = now_us();
+            ar->t_last_comparison_us  = now_us();
 
             compute_max_wire_bits(ar);
             update_compensation(ar);
@@ -2045,7 +2114,11 @@ static int daemon_run(const char *section)
         (ar.cfg.no_pingers < ar.cfg.no_reflectors)
         ? ar.cfg.no_pingers
         : ar.cfg.no_reflectors;
-    ar.spare_idx = ar.no_active_reflectors;
+    ar.pool_n = ar.cfg.no_reflectors;
+    for (int i = 0; i < ar.pool_n; i++) {
+        ar.pool_order[i] = i;
+        ar.retained[i].valid = 0;
+    }
 
     for (int i = 0; i < ar.no_active_reflectors; i++)
         snprintf(ar.reflectors[i].addr, 64, "%s", ar.cfg.reflectors[i]);
@@ -2057,6 +2130,8 @@ static int daemon_run(const char *section)
 
     /* Status file for LuCI – written every rate-monitor tick */
     ar.t_started_us = now_us();
+    ar.t_last_replacement_us = ar.t_started_us;
+    ar.t_last_comparison_us  = ar.t_started_us;
 
     ar.ping_response_interval_us =
         ar.cfg.reflector_ping_interval_us / ar.no_active_reflectors;
