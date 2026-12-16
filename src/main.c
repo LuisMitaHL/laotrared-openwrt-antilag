@@ -53,6 +53,7 @@
 
 #include "config.h"
 #include "control.h"
+#include "instance_lock.h"
 #include "rate_monitor.h"
 #include "tc_netlink.h"
 #include "ubus_status.h"
@@ -1103,9 +1104,26 @@ static int static_apply(const char *section)
         return 1;
     }
 
+    char lock_path[96];
+    int  lock_fd = -1;
+    int  lock_rc;
+    snprintf(lock_path, sizeof(lock_path), "/var/run/antilag-%s.lock", section);
+    lock_rc = instance_lock_acquire(lock_path, &lock_fd);
+    if (lock_rc == 1) {
+        syslog(LOG_WARNING,
+               "apply: instance '%s' is already active (lock %s busy)",
+               section, lock_path);
+        return 1;
+    }
+    if (lock_rc < 0) {
+        syslog(LOG_ERR, "apply: cannot lock '%s': %m", lock_path);
+        return 1;
+    }
+
     nl = tc_nl_open();
     if (!nl) {
         syslog(LOG_ERR, "apply: netlink open failed: %m");
+        instance_lock_release(&lock_fd);
         return 1;
     }
 
@@ -1133,6 +1151,7 @@ static int static_apply(const char *section)
         syslog(LOG_ERR,
                "apply: no CAKE qdisc could be installed for '%s' "
                "(interface down?)", section);
+        instance_lock_release(&lock_fd);
         return 1;
     }
 
@@ -1146,6 +1165,7 @@ static int static_apply(const char *section)
            dl_done ? c.base_dl_shaper_rate_kbps : 0,
            ul_done ? c.ul_if : "-",
            ul_done ? c.base_ul_shaper_rate_kbps : 0);
+    instance_lock_release(&lock_fd);
     return 0;
 }
 
@@ -2857,9 +2877,28 @@ static int daemon_run(const char *section)
         return 1;
     }
 
+    /* ── Per-section daemon lock (prevents duplicate daemons) ── */
+    char lock_path[96];
+    int  lock_fd = -1;
+    int  lock_rc;
+    snprintf(lock_path, sizeof(lock_path), "/var/run/antilag-%s.lock",
+             ar.cfg.instance_id);
+    lock_rc = instance_lock_acquire(lock_path, &lock_fd);
+    if (lock_rc == 1) {
+        syslog(LOG_WARNING,
+               "instance '%s' already running (lock %s busy)",
+               section, lock_path);
+        return 0;
+    }
+    if (lock_rc < 0) {
+        syslog(LOG_ERR, "cannot lock '%s': %m", lock_path);
+        return 1;
+    }
+
     /* ── Allocate OWD sliding windows ────────────────────────── */
     if (init_windows(&ar) < 0) {
         syslog(LOG_ERR, "out of memory allocating OWD windows");
+        instance_lock_release(&lock_fd);
         return 1;
     }
 
@@ -2897,6 +2936,7 @@ static int daemon_run(const char *section)
         free(ar.ul_delays);
         free(ar.dl_owd_deltas_us);
         free(ar.ul_owd_deltas_us);
+        instance_lock_release(&lock_fd);
         return 1;
     }
 
@@ -2966,6 +3006,7 @@ static int daemon_run(const char *section)
     free(ar.ul_delays);
     free(ar.dl_owd_deltas_us);
     free(ar.ul_owd_deltas_us);
+    instance_lock_release(&lock_fd);
 
     return 0;
 }
