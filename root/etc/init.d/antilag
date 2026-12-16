@@ -175,8 +175,13 @@ restart() {
         logger -t antilag "config validation failed; keeping existing instances"
         return 1
     fi
+    # Use rc.common's start() wrapper: it opens the procd service context
+    # around start_service(). Calling start_service() directly registers no
+    # instance with procd, so the daemon would remain stopped.
+    trap '' TERM
     stop
-    start_service
+    trap - TERM
+    start
 }
 
 reload_service() {
@@ -192,12 +197,16 @@ reload_service() {
 
     # Dynamic instances share one procd service; restart them only when their
     # configuration actually changed.  If the service was stopped there is no
-    # saved signature, so reload cold-starts it.
+    # saved signature, so reload cold-starts it.  Use start(), not
+    # start_service(): only start() wraps start_service() in the procd
+    # service context required to register instances.
     dyn_sig="$(dynamic_signature)"
     saved_dyn="$(cat /var/run/antilag-dynamic.md5 2>/dev/null)"
     if [ "$saved_dyn" != "$dyn_sig" ]; then
+        trap '' TERM
         stop
-        start_service
+        trap - TERM
+        start
     fi
     return 0
 }
