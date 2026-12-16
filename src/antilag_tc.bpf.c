@@ -60,34 +60,27 @@ struct tc_cfg {
     __u32 flags;          /* bit 0: uplink pure-ACK tin marking */
 };
 
-struct bpf_map_def {
-    __u32 type;
-    __u32 key_size;
-    __u32 value_size;
-    __u32 max_entries;
-    __u32 map_flags;
-};
+/* BTF-defined maps: libbpf v1.0+ rejects legacy SEC("maps") definitions. */
+struct {
+    __uint(type, BPF_MAP_TYPE_LRU_HASH);
+    __uint(max_entries, MAX_FLOWS);
+    __type(key, struct flow_key);
+    __type(value, struct flow_val);
+} flow_map SEC(".maps");
 
-struct bpf_map_def SEC("maps") flow_map = {
-    .type = BPF_MAP_TYPE_LRU_HASH,
-    .key_size = sizeof(struct flow_key),
-    .value_size = sizeof(struct flow_val),
-    .max_entries = MAX_FLOWS,
-};
+struct {
+    __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+    __uint(max_entries, 1);
+    __type(key, __u32);
+    __type(value, struct antilag_tc_stats);
+} stats_map SEC(".maps");
 
-struct bpf_map_def SEC("maps") stats_map = {
-    .type = BPF_MAP_TYPE_PERCPU_ARRAY,
-    .key_size = sizeof(__u32),
-    .value_size = sizeof(struct antilag_tc_stats),
-    .max_entries = 1,
-};
-
-struct bpf_map_def SEC("maps") cfg_map = {
-    .type = BPF_MAP_TYPE_ARRAY,
-    .key_size = sizeof(__u32),
-    .value_size = sizeof(struct tc_cfg),
-    .max_entries = 1,
-};
+struct {
+    __uint(type, BPF_MAP_TYPE_ARRAY);
+    __uint(max_entries, 1);
+    __type(key, __u32);
+    __type(value, struct tc_cfg);
+} cfg_map SEC(".maps");
 
 static __always_inline __u16 rd16(const unsigned char *p)
 {
@@ -291,39 +284,82 @@ static __always_inline int handle_pkt(struct __sk_buff *skb, int is_egress)
 {
     unsigned char buf[PKT_BUF];
     __u32 len = skb->len;
-    if (len < 14)
+    if (len < 20)
         return TC_ACT_OK;
     if (len > PKT_BUF)
         len = PKT_BUF;
     if (bpf_skb_load_bytes(skb, 0, buf, len) < 0)
         return TC_ACT_OK;
 
-    __u32 off = 12;
-    __u16 eth = rd16(buf + off);
-    off = 14;
+    __u32 off = 14;
+    __u16 eth = 0;
+    int have_l2 = 0;
 
-    #pragma clang loop unroll(disable)
-    for (int i = 0; i < VLAN_MAX; i++) {
-        if (eth != 0x8100 && eth != 0x88a8)
-            break;
-        if (off + 4 > len)
-            return TC_ACT_OK;
-        eth = rd16(buf + off + 2);
-        off += 4;
+    if (len >= 14) {
+        __u16 etype = rd16(buf + 12);
+        if (etype == 0x0800 || etype == 0x86dd || etype == 0x8100 ||
+            etype == 0x88a8 || etype == 0x8864) {
+            eth = etype;
+            have_l2 = 1;
+        }
     }
 
-    /* PPPoE session: Ethernet + PPPoE 6 bytes + PPP protocol 2 bytes. */
-    if (eth == 0x8864) {
-        if (off + 8 > len)
-            return TC_ACT_OK;
-        __u16 ppp = rd16(buf + off + 6);
-        off += 8;
-        if (ppp == 0x0021)
-            eth = 0x0800;
-        else if (ppp == 0x0057)
-            eth = 0x86dd;
-        else
-            return TC_ACT_OK;
+    if (have_l2) {
+        #pragma clang loop unroll(disable)
+        for (int i = 0; i < VLAN_MAX; i++) {
+            if (eth != 0x8100 && eth != 0x88a8)
+                break;
+            if (off + 4 > len)
+                return TC_ACT_OK;
+            eth = rd16(buf + off + 2);
+            off += 4;
+        }
+
+        /* PPPoE session: Ethernet + PPPoE 6 bytes + PPP protocol 2 bytes. */
+        if (eth == 0x8864) {
+            if (off + 8 > len)
+                return TC_ACT_OK;
+            __u16 ppp = rd16(buf + off + 6);
+            off += 8;
+            if (ppp == 0x0021)
+                eth = 0x0800;
+            else if (ppp == 0x0057)
+                eth = 0x86dd;
+            else
+                return TC_ACT_OK;
+        }
+    } else {
+        /*
+         * PPP/netdev interfaces (e.g. pppoe-wan) and other L3-only devices
+         * carry the IP packet directly, with no Ethernet header.  Some
+         * paths may still include a 2-byte PPP protocol field.
+         */
+        if (len >= 2) {
+            __u16 ppp = rd16(buf);
+            if (ppp == 0x0021) {
+                eth = 0x0800;
+                off = 2;
+                have_l2 = 1;
+            } else if (ppp == 0x0057) {
+                eth = 0x86dd;
+                off = 2;
+                have_l2 = 1;
+            }
+        }
+        if (!have_l2) {
+            __u8 v = buf[0] >> 4;
+            if (v == 4) {
+                eth = 0x0800;
+                off = 0;
+                have_l2 = 1;
+            } else if (v == 6) {
+                eth = 0x86dd;
+                off = 0;
+                have_l2 = 1;
+            } else {
+                return TC_ACT_OK;
+            }
+        }
     }
 
     __u32 l3off = off;
@@ -388,13 +424,13 @@ static __always_inline int handle_pkt(struct __sk_buff *skb, int is_egress)
                        dst0, dst1, dst2, dst3, ip_payload_len);
 }
 
-SEC("classifier/antilag_ingress")
+SEC("classifier")
 int antilag_ingress(struct __sk_buff *skb)
 {
     return handle_pkt(skb, 0);
 }
 
-SEC("classifier/antilag_egress")
+SEC("classifier")
 int antilag_egress(struct __sk_buff *skb)
 {
     return handle_pkt(skb, 1);

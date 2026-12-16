@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <syslog.h>
+#include <sys/resource.h>
 
 #include <bpf/libbpf.h>
 #include <bpf/bpf.h>
@@ -127,6 +128,9 @@ tcp_tc_t *tcp_tc_start(const char *ifname, const char *bpf_obj_path,
         return NULL;
     }
     ctx->ifindex = ifindex;
+    /* Best-effort: BPF map/program memory limits on older kernels. */
+    struct rlimit rlim = { RLIM_INFINITY, RLIM_INFINITY };
+    setrlimit(RLIMIT_MEMLOCK, &rlim);
     ctx->prog_ingress_fd = -1;
     ctx->prog_egress_fd = -1;
     ctx->stats_fd = -1;
